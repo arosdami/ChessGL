@@ -1,9 +1,15 @@
 #ifndef TABLA_H
 #define TABLA_H
 
-#define MERET 8
+#include <stdbool.h>
 
-// Babutípusok
+enum {
+    MERET     = 8,
+    NINCS     = -1,
+    LEPES_MAX = 32
+};
+
+// C11 6.7.2.2 (enum), 6.7.8 (typedef), 7.18 (stdbool) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
 typedef enum {
     URES = 0,
     GYALOG,
@@ -14,49 +20,50 @@ typedef enum {
     KIRALY
 } BabuTipus;
 
-// Színek
 typedef enum {
     NINCS_SZIN = 0,
     FEHER,
     FEKETE
 } Szin;
 
-// Egy bábu a táblán
+typedef enum {
+    ALL_FUT = 0,
+    ALL_MATT,
+    ALL_PATT
+} Eredmeny;
+
 typedef struct {
     BabuTipus tipus;
     Szin      szin;
 } Babu;
 
-// A játék teljes állapota
+// C11 6.7.2.1 (struct), 6.7.6.2 (2D tomb) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
 typedef struct {
-    Babu  tabla[MERET][MERET];
-    Szin  kovetkezo;
-    int   kivalasztott_sor;
-    int   kivalasztott_oszlop;
-    int   van_kivalasztva;
-    int   jatek_vege;              // 0=folyamatban, 1=matt, 2=patt
-    char  utolso_lepes[32];
+    Babu     mezo[MERET][MERET];
+    Szin     kovetkezo;
+    int      kiv_sor;
+    int      kiv_osz;
+    bool     van_kiv;
+    Eredmeny allapot;
+    char     utolso[LEPES_MAX];
 
-    // Sáncoláshoz: melyik király/bástya mozdult már el
-    int   feher_kiraly_mozdult;
-    int   fekete_kiraly_mozdult;
-    int   feher_bastya_a_mozdult;
-    int   feher_bastya_h_mozdult;
-    int   fekete_bastya_a_mozdult;
-    int   fekete_bastya_h_mozdult;
+    bool f_kiraly_mozg;
+    bool s_kiraly_mozg;
+    bool f_bastya_a;
+    bool f_bastya_h;
+    bool s_bastya_a;
+    bool s_bastya_h;
 
-    // En passant: az utolsó lépés dupla gyaloglépés volt-e,
-    // és melyik oszlopba ért
-    int   en_passant_sor;    // -1, ha nincs
-    int   en_passant_oszlop;
-} JatekAllapot;
+    int ep_sor;
+    int ep_osz;
+} Jatek;
 
-// Alapfüggvények
-void tabla_inicializalas(JatekAllapot *j);
-int  babu_szabalyos_lepes(JatekAllapot *j, int sr, int so, int cr, int co);
-int  lepes_vegrehajtas(JatekAllapot *j, int sr, int so, int cr, int co);
-void lepesek_listazasa(JatekAllapot *j, int sor, int oszlop, int tomb[MERET][MERET]);
-int  van_legalis_lepes(JatekAllapot *j, Szin szin);
-int  sakkban_van_e(JatekAllapot *j, Szin szin);
+void tabla_init(Jatek *j);
+bool lepes_jo(const Jatek *j, int sr, int so, int cr, int co);
+bool lepes_lep(Jatek *j, int sr, int so, int cr, int co);
+void lepes_gyors(Jatek *j, int sr, int so, int cr, int co);
+void lepesek_keres(const Jatek *j, int sor, int osz, bool cel[MERET][MERET]);
+bool van_lepes(const Jatek *j, Szin szin);
+bool sakkban_e(const Jatek *j, Szin szin);
 
 #endif

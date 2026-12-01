@@ -1,297 +1,77 @@
 #include "rajz.h"
-#include <glad/glad.h>
-#include <GLFW/glfw3.h>
+#include "config.h"
+
+#include <math.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 
+#include <glad/glad.h>
+#include <GLFW/glfw3.h>
 #include "stb_image.h"
 
-static GLFWwindow *ablak = NULL;
-static unsigned int program;
-static unsigned int VAO, VBO;
-static int akt_szel = ABLAK_SZEL;
-static int akt_mag  = ABLAK_MAG;
+// konstansok - beégetett lebegőpontos literálok helyett
+enum {
+    OGL_FO       = 3,
+    OGL_AL       = 3,
+    ATTR_POS     = 0,
+    ATTR_UV      = 1,
+    ATTR_SZIN    = 2,
+    POS_DIM      = 2,
+    UV_DIM       = 2,
+    SZIN_DIM     = 3,
+    RGBA_DB      = 4,
+    MAT4_DIM     = 4,
+    COL_X        = 0,
+    COL_Y        = 1,
+    COL_Z        = 2,
+    COL_W        = 3,
+    NDC_EGY      = 1,
+    NDC_HOSSZ    = 2,
+    ALFA_MAX     = 1,
+    UV_MIN       = 0,
+    UV_MAX       = 1,
+    FELEZO       = 2,
+    LOG_MAX      = 512,
+    MAX_CSUCS    = 8192,
+    MAX_SZELET   = 128,
+    QUAD_CSUCS   = 6,
+    TRI_CSUCS    = 3,
+    MIN_ABLAK    = 1,
+    FONT_W       = 5,
+    FONT_H       = 7,
+    FONT_LEP     = 6,
+    ASCII_MIN    = 32,
+    ASCII_MAX    = 126,
+    FONT_DB      = 96
+};
 
-// ============================================================
-//                    SHADER BETOLTES
-// ============================================================
-static unsigned int shader_betolt(const char *ut, GLenum tipus) {
-    FILE *f = fopen(ut, "rb");
-    if (!f) { printf("Nem talalhato: %s\n", ut); return 0; }
-    fseek(f, 0, SEEK_END);
-    long hossz = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *tart = (char*)malloc(hossz + 1);
-    fread(tart, 1, hossz, f);
-    tart[hossz] = 0;
-    fclose(f);
+static const SzinRGB TEX_FEHER = {UV_MAX, UV_MAX, UV_MAX};
 
-    unsigned int sh = glCreateShader(tipus);
-    glShaderSource(sh, 1, (const char**)&tart, NULL);
-    glCompileShader(sh);
+typedef struct {
+    float x, y;
+    float u, v;
+    float r, g, b;
+} Vertex;
 
-    int ok;
-    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
-    if (!ok) {
-        char log[512];
-        glGetShaderInfoLog(sh, 512, NULL, log);
-        printf("Shader hiba (%s):\n%s\n", ut, log);
-    }
-    free(tart);
-    return sh;
-}
+typedef struct {
+    GLFWwindow  *ablak;
+    unsigned int prog;
+    unsigned int vao;
+    unsigned int vbo;
+    int          u_proj;
+    int          u_tex;
+    int          u_hasznal_tex;
+    int          u_kormaszk;
+    bool         teljes;
+    int          ex, ey, ew, eh;
+} Rajz;
 
-// ============================================================
-//                    ABLAK IKON
-// ============================================================
-static void ablak_ikon_beallit(void) {
-    int w, h, csatornak;
-    unsigned char *pixels = stbi_load("resources/icon.png", &w, &h, &csatornak, 4);
-    if (pixels) {
-        GLFWimage ikon;
-        ikon.width  = w;
-        ikon.height = h;
-        ikon.pixels = pixels;
-        glfwSetWindowIcon(ablak, 1, &ikon);
-        stbi_image_free(pixels);
-        printf("Ablak ikon betoltve: resources/icon.png (%dx%d)\n", w, h);
-    } else {
-        printf("Figyelem: resources/icon.png nem talalhato.\n");
-    }
-}
+static Rajz r;
 
-// ============================================================
-//                    INICIALIZALAS
-// ============================================================
-int rajz_inicializalas(void) {
-    if (!glfwInit()) return 0;
-
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
-    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
-    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-
-    ablak = glfwCreateWindow(ABLAK_SZEL, ABLAK_MAG, "ChessGL by arosdami", NULL, NULL);
-    if (!ablak) { glfwTerminate(); return 0; }
-
-    glfwMakeContextCurrent(ablak);
-    glfwSwapInterval(1);
-
-    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) return 0;
-
-    ablak_ikon_beallit();
-
-    unsigned int vs = shader_betolt("shaders/vertex.glsl", GL_VERTEX_SHADER);
-    unsigned int fs = shader_betolt("shaders/fragment.glsl", GL_FRAGMENT_SHADER);
-
-    program = glCreateProgram();
-    glAttachShader(program, vs);
-    glAttachShader(program, fs);
-    glLinkProgram(program);
-    glDeleteShader(vs);
-    glDeleteShader(fs);
-
-    glGenVertexArrays(1, &VAO);
-    glGenBuffers(1, &VBO);
-    glBindVertexArray(VAO);
-    glBindBuffer(GL_ARRAY_BUFFER, VBO);
-
-    glBufferData(GL_ARRAY_BUFFER, 8192 * 7 * sizeof(float), NULL, GL_DYNAMIC_DRAW);
-
-    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 7 * sizeof(float), (void*)0);
-    glEnableVertexAttribArray(0);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 7 * sizeof(float), (void*)(2 * sizeof(float)));
-    glEnableVertexAttribArray(1);
-    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 7 * sizeof(float), (void*)(4 * sizeof(float)));
-    glEnableVertexAttribArray(2);
-
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
-    rajz_ablak_meret(ABLAK_SZEL, ABLAK_MAG);
-    return 1;
-}
-
-void rajz_bezaras(void) {
-    if (ablak) glfwDestroyWindow(ablak);
-    glfwTerminate();
-}
-
-int rajz_ablak_bezarva(void) {
-    return glfwWindowShouldClose(ablak);
-}
-
-void rajz_eszkozok_cserel(void) {
-    glfwSwapBuffers(ablak);
-    glfwPollEvents();
-}
-
-void rajz_torol(float r, float g, float b) {
-    glClearColor(r, g, b, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-}
-
-void rajz_ablak_meret(int szel, int mag) {
-    if (szel < 1) szel = 1;
-    if (mag  < 1) mag  = 1;
-    akt_szel = szel;
-    akt_mag  = mag;
-    glViewport(0, 0, szel, mag);
-
-    glUseProgram(program);
-    float proj[16] = {
-        2.0f / szel, 0,            0, 0,
-        0,          -2.0f / mag,   0, 0,
-        0,           0,           -1, 0,
-       -1,           1,            0, 1
-    };
-    glUniformMatrix4fv(glGetUniformLocation(program, "projection"),
-                       1, GL_FALSE, proj);
-}
-
-// ============================================================
-//                    RAJZOLO PRIMITIVEK
-// ============================================================
-static void csucsok_kuld(const float *adatok, int csucs_db) {
-    glBindBuffer(GL_ARRAY_BUFFER, VBO);
-    glBufferSubData(GL_ARRAY_BUFFER, 0,
-                    csucs_db * 7 * sizeof(float), adatok);
-    glDrawArrays(GL_TRIANGLES, 0, csucs_db);
-}
-
-void rajz_negyzet(float x, float y, float w, float h,
-                  float r, float g, float b) {
-    glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "hasznal_textura"), 0);
-    float d[] = {
-        x,     y,     0,0, r,g,b,
-        x + w, y,     0,0, r,g,b,
-        x + w, y + h, 0,0, r,g,b,
-        x,     y,     0,0, r,g,b,
-        x + w, y + h, 0,0, r,g,b,
-        x,     y + h, 0,0, r,g,b,
-    };
-    csucsok_kuld(d, 6);
-}
-
-void rajz_negyzet_atlatszo(float x, float y, float w, float h,
-                           float r, float g, float b, float a) {
-    float rr = r * a;
-    float gg = g * a;
-    float bb = b * a;
-    rajz_negyzet(x, y, w, h, rr, gg, bb);
-}
-
-void rajz_kor(float cx, float cy, float sugar,
-              float r, float g, float b) {
-    glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "hasznal_textura"), 0);
-
-    const int N = 32;
-    float d[N * 3 * 7];
-    int i = 0;
-    for (int k = 0; k < N; k++) {
-        float a1 = (float)k       / N * 6.2831853f;
-        float a2 = (float)(k + 1) / N * 6.2831853f;
-
-        d[i++] = cx; d[i++] = cy; d[i++] = 0; d[i++] = 0; d[i++] = r; d[i++] = g; d[i++] = b;
-        d[i++] = cx + cosf(a1) * sugar; d[i++] = cy + sinf(a1) * sugar;
-        d[i++] = 0; d[i++] = 0; d[i++] = r; d[i++] = g; d[i++] = b;
-        d[i++] = cx + cosf(a2) * sugar; d[i++] = cy + sinf(a2) * sugar;
-        d[i++] = 0; d[i++] = 0; d[i++] = r; d[i++] = g; d[i++] = b;
-    }
-    csucsok_kuld(d, N * 3);
-}
-
-void rajz_haromszog(float x1, float y1, float x2, float y2,
-                    float x3, float y3,
-                    float r, float g, float b) {
-    glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "hasznal_textura"), 0);
-    float d[] = {
-        x1, y1, 0,0, r,g,b,
-        x2, y2, 0,0, r,g,b,
-        x3, y3, 0,0, r,g,b,
-    };
-    csucsok_kuld(d, 3);
-}
-
-// ============================================================
-//                    TEXTURA KEZELES
-// ============================================================
-unsigned int rajz_textura_betolt(const char *ut) {
-    int w, h, csatornak;
-    unsigned char *adatok = stbi_load(ut, &w, &h, &csatornak, 4);
-    if (!adatok) {
-        printf("Nem sikerult betolteni: %s\n", ut);
-        return 0;
-    }
-
-    unsigned int tex;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0,
-                 GL_RGBA, GL_UNSIGNED_BYTE, adatok);
-    stbi_image_free(adatok);
-    printf("Textura: %s (%dx%d)\n", ut, w, h);
-    return tex;
-}
-
-void rajz_textura_negyszog(unsigned int textura, float x, float y,
-                           float w, float h,
-                           float u0, float v0, float u1, float v1) {
-    glUseProgram(program);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, textura);
-    glUniform1i(glGetUniformLocation(program, "textura"), 0);
-    glUniform1i(glGetUniformLocation(program, "hasznal_textura"), 1);
-    glUniform1i(glGetUniformLocation(program, "kormaszk"), 0);
-
-    float d[] = {
-        x,     y,     u0, v0, 1,1,1,
-        x + w, y,     u1, v0, 1,1,1,
-        x + w, y + h, u1, v1, 1,1,1,
-        x,     y,     u0, v0, 1,1,1,
-        x + w, y + h, u1, v1, 1,1,1,
-        x,     y + h, u0, v1, 1,1,1,
-    };
-    csucsok_kuld(d, 6);
-
-    glUniform1i(glGetUniformLocation(program, "hasznal_textura"), 0);
-}
-
-void rajz_textura_kor(unsigned int textura, float cx, float cy, float sugar) {
-    glUseProgram(program);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, textura);
-    glUniform1i(glGetUniformLocation(program, "textura"), 0);
-    glUniform1i(glGetUniformLocation(program, "hasznal_textura"), 1);
-    glUniform1i(glGetUniformLocation(program, "kormaszk"), 1);
-
-    float d[] = {
-        cx - sugar, cy - sugar, 0, 0, 1,1,1,
-        cx + sugar, cy - sugar, 1, 0, 1,1,1,
-        cx + sugar, cy + sugar, 1, 1, 1,1,1,
-        cx - sugar, cy - sugar, 0, 0, 1,1,1,
-        cx + sugar, cy + sugar, 1, 1, 1,1,1,
-        cx - sugar, cy + sugar, 0, 1, 1,1,1,
-    };
-    csucsok_kuld(d, 6);
-
-    glUniform1i(glGetUniformLocation(program, "hasznal_textura"), 0);
-    glUniform1i(glGetUniformLocation(program, "kormaszk"), 0);
-}
-
-// ============================================================
-//                    5x7 BITMAP FONT
-// ============================================================
-static const unsigned char FONT[96][5] = {
+// 5x7 ASCII bitmap tabla (0x20..0x7F) - https://martinthomson.github.io/asciitable/
+static const unsigned char FONT[FONT_DB][FONT_W] = {
     {0x00,0x00,0x00,0x00,0x00},{0x00,0x00,0x5F,0x00,0x00},{0x00,0x07,0x00,0x07,0x00},
     {0x14,0x7F,0x14,0x7F,0x14},{0x24,0x2A,0x7F,0x2A,0x12},{0x23,0x13,0x08,0x64,0x62},
     {0x36,0x49,0x55,0x22,0x50},{0x00,0x05,0x03,0x00,0x00},{0x00,0x1C,0x22,0x41,0x00},
@@ -326,103 +106,444 @@ static const unsigned char FONT[96][5] = {
     {0x00,0x41,0x36,0x08,0x00},{0x08,0x04,0x08,0x10,0x08},{0x00,0x00,0x00,0x00,0x00},
 };
 
-static void karakter_rajzol(char c, float x, float y, float meret,
-                            float r, float g, float b) {
-    if (c < 32 || c > 126) c = '?';
-    int idx = c - 32;
-    float px = meret / 7.0f;
+// C11 6.7.9 (designated init) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+static Vertex szines_csucs(float x, float y, SzinRGB sz) {
+    Vertex v = {.x = x, .y = y, .r = sz.r, .g = sz.g, .b = sz.b};
+    return v;
+}
 
-    for (int oszlop = 0; oszlop < 5; oszlop++) {
-        unsigned char bajt = FONT[idx][oszlop];
-        for (int sor = 0; sor < 7; sor++) {
-            if (bajt & (1 << sor)) {
-                rajz_negyzet(x + oszlop * px, y + sor * px,
-                             px, px, r, g, b);
+static Vertex tex_csucs(float x, float y, float u, float v) {
+    Vertex c = {
+        .x = x, .y = y, .u = u, .v = v,
+        .r = TEX_FEHER.r, .g = TEX_FEHER.g, .b = TEX_FEHER.b
+    };
+    return c;
+}
+
+static void csucsok_kuld(const Vertex *adat, int db) {
+    glBindVertexArray(r.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, r.vbo);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)((size_t)db * sizeof(Vertex)), adat);
+    glDrawArrays(GL_TRIANGLES, 0, db);
+}
+
+static void szines_quad(Vertex *cel, float x, float y, float w, float h, SzinRGB sz) {
+    cel[0] = szines_csucs(x,     y,     sz);
+    cel[1] = szines_csucs(x + w, y,     sz);
+    cel[2] = szines_csucs(x + w, y + h, sz);
+    cel[3] = szines_csucs(x,     y,     sz);
+    cel[4] = szines_csucs(x + w, y + h, sz);
+    cel[5] = szines_csucs(x,     y + h, sz);
+}
+
+static void tex_quad(Vertex *cel, float x, float y, float w, float h,
+                     float u0, float v0, float u1, float v1) {
+    cel[0] = tex_csucs(x,     y,     u0, v0);
+    cel[1] = tex_csucs(x + w, y,     u1, v0);
+    cel[2] = tex_csucs(x + w, y + h, u1, v1);
+    cel[3] = tex_csucs(x,     y,     u0, v0);
+    cel[4] = tex_csucs(x + w, y + h, u1, v1);
+    cel[5] = tex_csucs(x,     y + h, u0, v1);
+}
+
+// C11 7.21.5.3 (fopen), 7.21.9.2 (fseek), 7.21.8.1 (fread), 7.22.3.4 (malloc/free) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+static unsigned int shader_betolt(const char *ut, GLenum tipus) {
+    FILE *f = fopen(ut, "rb");
+    if (!f) {
+        fprintf(stderr, "Nem talalhato: %s\n", ut);
+        return 0;
+    }
+
+    fseek(f, 0, SEEK_END);
+    long hossz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (hossz <= 0) {
+        fclose(f);
+        return 0;
+    }
+
+    char *src = malloc((size_t)hossz + 1);
+    if (!src) {
+        fclose(f);
+        return 0;
+    }
+
+    size_t n = fread(src, 1, (size_t)hossz, f);
+    src[n] = '\0';
+    fclose(f);
+
+    unsigned int sh = glCreateShader(tipus);
+    const char *ptr = src;
+    glShaderSource(sh, 1, &ptr, NULL);
+    glCompileShader(sh);
+    free(src);
+
+    int ok = 0;
+    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[LOG_MAX];
+        glGetShaderInfoLog(sh, LOG_MAX, NULL, log);
+        fprintf(stderr, "Shader hiba (%s):\n%s\n", ut, log);
+        glDeleteShader(sh);
+        return 0;
+    }
+    return sh;
+}
+
+static bool shader_init(const char *vs_ut, const char *fs_ut) {
+    unsigned int vs = shader_betolt(vs_ut, GL_VERTEX_SHADER);
+    unsigned int fs = shader_betolt(fs_ut, GL_FRAGMENT_SHADER);
+    if (!vs || !fs) {
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        return false;
+    }
+
+    unsigned int p = glCreateProgram();
+    glAttachShader(p, vs);
+    glAttachShader(p, fs);
+    glLinkProgram(p);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+
+    int ok = 0;
+    glGetProgramiv(p, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[LOG_MAX];
+        glGetProgramInfoLog(p, LOG_MAX, NULL, log);
+        fprintf(stderr, "Linkelesi hiba:\n%s\n", log);
+        glDeleteProgram(p);
+        return false;
+    }
+
+    r.prog          = p;
+    r.u_proj        = glGetUniformLocation(p, "projection");
+    r.u_tex         = glGetUniformLocation(p, "textura");
+    r.u_hasznal_tex = glGetUniformLocation(p, "hasznal_tex");
+    r.u_kormaszk    = glGetUniformLocation(p, "kormaszk");
+    return true;
+}
+
+static void ikon_beallit(void) {
+    int w = 0, h = 0, ch = 0;
+    unsigned char *px = stbi_load(cfg.tex_ikon, &w, &h, &ch, RGBA_DB);
+    if (!px) return;
+
+    GLFWimage ikon = {.width = w, .height = h, .pixels = px};
+    glfwSetWindowIcon(r.ablak, 1, &ikon);
+    stbi_image_free(px);
+}
+
+bool rajz_init(void) {
+    if (!glfwInit()) return false;
+
+    r.ew = cfg.szel;
+    r.eh = cfg.mag;
+
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, OGL_FO);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, OGL_AL);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+
+    r.ablak = glfwCreateWindow(cfg.szel, cfg.mag, cfg.cim, NULL, NULL);
+    if (!r.ablak) {
+        glfwTerminate();
+        return false;
+    }
+
+    glfwGetWindowPos(r.ablak, &r.ex, &r.ey);
+    glfwMakeContextCurrent(r.ablak);
+    glfwSwapInterval(1);
+
+    if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) {
+        rajz_bezar();
+        return false;
+    }
+
+    ikon_beallit();
+
+    if (!shader_init(cfg.vs, cfg.fs)) {
+        rajz_bezar();
+        return false;
+    }
+
+    glGenVertexArrays(1, &r.vao);
+    glGenBuffers(1, &r.vbo);
+    glBindVertexArray(r.vao);
+    glBindBuffer(GL_ARRAY_BUFFER, r.vbo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(MAX_CSUCS * sizeof(Vertex)),
+                 NULL, GL_DYNAMIC_DRAW);
+
+    // C11 7.19 (offsetof), 6.5.3.4 (sizeof) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+    glVertexAttribPointer(ATTR_POS, POS_DIM, GL_FLOAT, GL_FALSE,
+                          sizeof(Vertex), (const void *)offsetof(Vertex, x));
+    glEnableVertexAttribArray(ATTR_POS);
+
+    glVertexAttribPointer(ATTR_UV, UV_DIM, GL_FLOAT, GL_FALSE,
+                          sizeof(Vertex), (const void *)offsetof(Vertex, u));
+    glEnableVertexAttribArray(ATTR_UV);
+
+    glVertexAttribPointer(ATTR_SZIN, SZIN_DIM, GL_FLOAT, GL_FALSE,
+                          sizeof(Vertex), (const void *)offsetof(Vertex, r));
+    glEnableVertexAttribArray(ATTR_SZIN);
+
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+    rajz_meret(cfg.szel, cfg.mag);
+    return true;
+}
+
+void rajz_bezar(void) {
+    if (r.vbo)   glDeleteBuffers(1, &r.vbo);
+    if (r.vao)   glDeleteVertexArrays(1, &r.vao);
+    if (r.prog)  glDeleteProgram(r.prog);
+    if (r.ablak) glfwDestroyWindow(r.ablak);
+
+    memset(&r, 0, sizeof(r));
+    glfwTerminate();
+}
+
+bool rajz_bezarva(void) {
+    return glfwWindowShouldClose(r.ablak) != 0;
+}
+
+void rajz_frissit(void) {
+    glfwSwapBuffers(r.ablak);
+    glfwPollEvents();
+}
+
+void rajz_torol(SzinRGB szin) {
+    glClearColor(szin.r, szin.g, szin.b, ALFA_MAX);
+    glClear(GL_COLOR_BUFFER_BIT);
+}
+
+void rajz_meret(int szel, int mag) {
+    if (szel < MIN_ABLAK) szel = MIN_ABLAK;
+    if (mag  < MIN_ABLAK) mag  = MIN_ABLAK;
+    glViewport(0, 0, szel, mag);
+
+    /* 2D ortografikus projekcio: pixel [0..szel, 0..mag] -> NDC [-1..1] */
+    float proj[MAT4_DIM][MAT4_DIM] = {{0}};
+    proj[COL_X][COL_X] =  (float)NDC_HOSSZ / (float)szel;
+    proj[COL_Y][COL_Y] = -(float)NDC_HOSSZ / (float)mag;
+    proj[COL_Z][COL_Z] = -(float)NDC_EGY;
+    proj[COL_W][COL_X] = -(float)NDC_EGY;
+    proj[COL_W][COL_Y] =  (float)NDC_EGY;
+    proj[COL_W][COL_W] =  (float)NDC_EGY;
+
+    glUseProgram(r.prog);
+    glUniformMatrix4fv(r.u_proj, 1, GL_FALSE, &proj[0][0]);
+}
+
+void rajz_negyzet(float x, float y, float w, float h, SzinRGB szin) {
+    glUseProgram(r.prog);
+    glUniform1i(r.u_hasznal_tex, GL_FALSE);
+
+    Vertex q[QUAD_CSUCS];
+    szines_quad(q, x, y, w, h, szin);
+    csucsok_kuld(q, QUAD_CSUCS);
+}
+
+// C11 7.12.4.1 (acosf), 7.12.4.5 (cosf), 7.12.4.6 (sinf) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+void rajz_kor(float cx, float cy, float sugar, SzinRGB szin) {
+    glUseProgram(r.prog);
+    glUniform1i(r.u_hasznal_tex, GL_FALSE);
+
+    int n = cfg.kor_db;
+    if (n < TRI_CSUCS)  n = TRI_CSUCS;
+    if (n > MAX_SZELET) n = MAX_SZELET;
+
+    Vertex csucsok[MAX_SZELET * TRI_CSUCS];
+    float pi = acosf(-(float)NDC_EGY);
+    float lepes = (pi + pi) / (float)n;
+    int db = 0;
+
+    for (int k = 0; k < n; k++) {
+        float a1 = (float)k * lepes;
+        float a2 = a1 + lepes;
+
+        csucsok[db++] = szines_csucs(cx, cy, szin);
+        csucsok[db++] = szines_csucs(cx + cosf(a1) * sugar, cy + sinf(a1) * sugar, szin);
+        csucsok[db++] = szines_csucs(cx + cosf(a2) * sugar, cy + sinf(a2) * sugar, szin);
+    }
+    csucsok_kuld(csucsok, db);
+}
+
+void rajz_haromszog(float x1, float y1, float x2, float y2,
+                    float x3, float y3, SzinRGB szin) {
+    glUseProgram(r.prog);
+    glUniform1i(r.u_hasznal_tex, GL_FALSE);
+
+    Vertex t[TRI_CSUCS] = {
+        szines_csucs(x1, y1, szin),
+        szines_csucs(x2, y2, szin),
+        szines_csucs(x3, y3, szin)
+    };
+    csucsok_kuld(t, TRI_CSUCS);
+}
+
+unsigned int rajz_tex_betolt(const char *ut) {
+    int w = 0, h = 0, ch = 0;
+    unsigned char *adat = stbi_load(ut, &w, &h, &ch, RGBA_DB);
+    if (!adat) {
+        fprintf(stderr, "Nem sikerult betolteni: %s\n", ut);
+        return 0;
+    }
+
+    unsigned int tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, adat);
+    stbi_image_free(adat);
+    return tex;
+}
+
+void rajz_tex(unsigned int tex, float x, float y, float w, float h,
+              float u0, float v0, float u1, float v1) {
+    glUseProgram(r.prog);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glUniform1i(r.u_tex, 0);
+    glUniform1i(r.u_hasznal_tex, GL_TRUE);
+    glUniform1i(r.u_kormaszk, GL_FALSE);
+
+    Vertex q[QUAD_CSUCS];
+    tex_quad(q, x, y, w, h, u0, v0, u1, v1);
+    csucsok_kuld(q, QUAD_CSUCS);
+
+    glUniform1i(r.u_hasznal_tex, GL_FALSE);
+}
+
+void rajz_tex_kor(unsigned int tex, float cx, float cy, float sugar) {
+    glUseProgram(r.prog);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glUniform1i(r.u_tex, 0);
+    glUniform1i(r.u_hasznal_tex, GL_TRUE);
+    glUniform1i(r.u_kormaszk, GL_TRUE);
+
+    float atmero = sugar + sugar;
+    Vertex q[QUAD_CSUCS];
+    tex_quad(q, cx - sugar, cy - sugar, atmero, atmero, UV_MIN, UV_MIN, UV_MAX, UV_MAX);
+    csucsok_kuld(q, QUAD_CSUCS);
+
+    glUniform1i(r.u_hasznal_tex, GL_FALSE);
+    glUniform1i(r.u_kormaszk, GL_FALSE);
+}
+
+// C11 6.2.5p15 (unsigned char), 6.5.7 (1u bit shift) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+static void karakter_rajzol(char c, float x, float y, float meret, SzinRGB szin) {
+    unsigned char uc = (unsigned char)c;
+    if (uc < ASCII_MIN || uc > ASCII_MAX) uc = '?';
+
+    int idx = (int)uc - ASCII_MIN;
+    float px = meret / (float)FONT_H;
+
+    Vertex csucsok[FONT_W * FONT_H * QUAD_CSUCS];
+    int db = 0;
+
+    for (int o = 0; o < FONT_W; o++) {
+        unsigned char bajt = FONT[idx][o];
+        for (int s = 0; s < FONT_H; s++) {
+            if (bajt & (1u << s)) {
+                szines_quad(&csucsok[db], x + (float)o * px, y + (float)s * px, px, px, szin);
+                db += QUAD_CSUCS;
             }
         }
     }
+
+    if (db > 0) {
+        glUseProgram(r.prog);
+        glUniform1i(r.u_hasznal_tex, GL_FALSE);
+        csucsok_kuld(csucsok, db);
+    }
 }
 
-void rajz_szoveg(const char *szoveg, float x, float y,
-                 float meret, float r, float g, float b) {
-    float px = meret / 7.0f;
-    float kurzor = x;
+void rajz_szoveg(const char *szoveg, float x, float y, float meret, SzinRGB szin) {
+    float px = meret / (float)FONT_H;
+    float cx = x;
     while (*szoveg) {
-        karakter_rajzol(*szoveg, kurzor, y, meret, r, g, b);
-        kurzor += 6 * px;
+        karakter_rajzol(*szoveg, cx, y, meret, szin);
+        cx += (float)FONT_LEP * px;
         szoveg++;
     }
 }
 
-float rajz_szoveg_szelesseg(const char *szoveg, float meret) {
-    float px = meret / 7.0f;
-    return strlen(szoveg) * 6 * px;
+float rajz_szoveg_w(const char *szoveg, float meret) {
+    float px = meret / (float)FONT_H;
+    return (float)strlen(szoveg) * (float)FONT_LEP * px;
 }
 
-// ============================================================
-//                    EGER ES BILLENTYU
-// ============================================================
-int rajz_gomb_lenyomva(int gomb) {
-    return glfwGetMouseButton(ablak, gomb) == GLFW_PRESS;
+float rajz_fele(float ertek) {
+    return ertek / (float)FELEZO;
+}
+
+float rajz_kozep(float kulso, float belso) {
+    return rajz_fele(kulso - belso);
+}
+
+void rajz_szoveg_kozep(const char *szoveg, float y, float meret, SzinRGB szin) {
+    float szel = (float)rajz_szel();
+    float w = rajz_szoveg_w(szoveg, meret);
+    rajz_szoveg(szoveg, rajz_kozep(szel, w), y, meret, szin);
+}
+
+bool rajz_gomb(int gomb) {
+    return glfwGetMouseButton(r.ablak, gomb) == GLFW_PRESS;
 }
 
 double rajz_eger_x(void) {
-    double x, y;
-    glfwGetCursorPos(ablak, &x, &y);
+    double x = 0, y = 0;
+    glfwGetCursorPos(r.ablak, &x, &y);
     return x;
 }
 
 double rajz_eger_y(void) {
-    double x, y;
-    glfwGetCursorPos(ablak, &x, &y);
+    double x = 0, y = 0;
+    glfwGetCursorPos(r.ablak, &x, &y);
     return y;
 }
 
-// ============================================================
-//                    IDO ES TELJES KEPERNYO
-// ============================================================
-double rajz_ido(void) {
-    return glfwGetTime();
-}
-
-static int teljes_kepernyos = 0;
-static int elozo_x = 100, elozo_y = 100, elozo_w = ABLAK_SZEL, elozo_h = ABLAK_MAG;
-
-void rajz_teljes_kepernyo(int be) {
-    if (be == teljes_kepernyos) return;
+void rajz_teljes_kep(bool be) {
+    if (be == r.teljes) return;
 
     if (be) {
-        glfwGetWindowPos(ablak, &elozo_x, &elozo_y);
-        glfwGetWindowSize(ablak, &elozo_w, &elozo_h);
+        glfwGetWindowPos(r.ablak, &r.ex, &r.ey);
+        glfwGetWindowSize(r.ablak, &r.ew, &r.eh);
 
-        GLFWmonitor *monitor = glfwGetPrimaryMonitor();
-        const GLFWvidmode *mod = glfwGetVideoMode(monitor);
-        glfwSetWindowMonitor(ablak, monitor, 0, 0,
-                             mod->width, mod->height, mod->refreshRate);
-        teljes_kepernyos = 1;
+        GLFWmonitor *mon = glfwGetPrimaryMonitor();
+        const GLFWvidmode *mod = glfwGetVideoMode(mon);
+        glfwSetWindowMonitor(r.ablak, mon, 0, 0, mod->width, mod->height, mod->refreshRate);
+        r.teljes = true;
     } else {
-        glfwSetWindowMonitor(ablak, NULL, elozo_x, elozo_y,
-                             elozo_w, elozo_h, 0);
-        teljes_kepernyos = 0;
+        glfwSetWindowMonitor(r.ablak, NULL, r.ex, r.ey, r.ew, r.eh, 0);
+        r.teljes = false;
     }
 
     glfwPollEvents();
 
-    int w, h;
-    glfwGetFramebufferSize(ablak, &w, &h);
-    rajz_ablak_meret(w, h);
+    int w = 0, h = 0;
+    glfwGetFramebufferSize(r.ablak, &w, &h);
+    rajz_meret(w, h);
 }
 
-int rajz_teljes_kepernyos(void) { return teljes_kepernyos; }
+bool rajz_teljes_e(void) {
+    return r.teljes;
+}
 
-int rajz_ablak_szel(void) {
-    int w, h;
-    glfwGetFramebufferSize(ablak, &w, &h);
+int rajz_szel(void) {
+    int w = 0, h = 0;
+    glfwGetFramebufferSize(r.ablak, &w, &h);
     return w;
 }
 
-int rajz_ablak_mag(void) {
-    int w, h;
-    glfwGetFramebufferSize(ablak, &w, &h);
+int rajz_mag(void) {
+    int w = 0, h = 0;
+    glfwGetFramebufferSize(r.ablak, &w, &h);
     return h;
 }

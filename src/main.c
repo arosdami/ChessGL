@@ -1,617 +1,222 @@
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
-#include <stdio.h>
-#include <string.h>
-#include <math.h>
 
-#include "rajz.h"
-#include "tabla.h"
-#include "menu.h"
 #include "ai.h"
 #include "babu.h"
+#include "config.h"
+#include "jatek_rajz.h"
+#include "menu.h"
+#include "rajz.h"
+#include "tabla.h"
 
-// ============================================================
-//                    KONSTANSOK ÉS MAKRÓK
-// ============================================================
-// --- UI Színek ---
-#define SZIN_HATT          0.07f, 0.08f, 0.11f
-#define SZIN_CIM           0.95f, 0.85f, 0.55f
-#define SZIN_ALCIM         0.65f, 0.68f, 0.75f
-#define SZIN_GOMB_ALAP     0.14f, 0.16f, 0.22f
-#define SZIN_GOMB_AKTIV    0.20f, 0.28f, 0.42f
-#define SZIN_GOMB_KERET_A  0.75f, 0.65f, 0.35f
-#define SZIN_GOMB_KERET_I  0.35f, 0.38f, 0.50f
-#define SZIN_SZOVEG_ALAP   0.42f, 0.45f, 0.50f
-#define SZIN_SZOVEG_AKTIV  1.00f, 1.00f, 1.00f
+static const char *const CFG_UT = "resources/config.cfg";
 
-// --- Játéktér Színek ---
-#define SZIN_TABLA_VILAGOS 0.92f, 0.88f, 0.78f
-#define SZIN_TABLA_SOTET   0.42f, 0.48f, 0.55f
-#define SZIN_TABLA_KERET   0.20f, 0.16f, 0.10f
-#define SZIN_MEZO_KIJELOLT 0.15f, 0.75f, 0.35f
-#define SZIN_MEZO_VALASZT  0.95f, 0.80f, 0.15f
-#define SZIN_PANEL_HATT    0.13f, 0.10f, 0.14f
-
-// --- UI Méretek ---
-#define GOMB_W             360.0f
-#define GOMB_H             55.0f
-#define GOMB_KOZ           12.0f
-#define CIM_MERET          70.0f
-#define ALCIM_MERET        26.0f
-#define GOMB_BETU_MERET    22.0f
-#define SUGO_BETU_MERET    14.0f
-#define NEHEZSEG_GOMB_W    330.0f
-#define UI_ALAP_MAGASSAG   760.0f
-#define NEVJEGY_ALAP_MAG   800.0f
-#define PANEL_MARGO_KICSI  14.0f
-#define PANEL_MARGO_NAGY   24.0f
-#define PANEL_KOZ_KICSI    12.0f
-#define PANEL_KOZ_NAGY     18.0f
-#define PANEL_TORZSPONT    1100
-#define PANEL_JOBB_MIN     250.0f
-#define PANEL_JOBB_MAX     380.0f
-#define PANEL_FEJLEC_MAG   160.0f
-#define PANEL_ALSO_SAV     40.0f
-#define TABLA_BELSO_MARGO  18.0f
-#define AI_NEHEZSEG_DB     3
-#define AI_MIN_MELYSEG     1
-#define AI_MAX_MELYSEG     3
-
-// ============================================================
-//                    GLOBALIS VALTOZOK
-// ============================================================
-static unsigned int creator_textura = 0;
-
+// C11 6.2.4 (static nullazott allapot) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
 typedef struct {
-    const char *felirat;
-    float x, y, w, h;
-} Gomb;
+    Jatek jatek;
+    bool  kijelolt[MERET][MERET];
+    bool  eger_elozo;
+    bool  folytathato;
+    bool  uj_jatek;
+    bool  easter_egg;
+} App;
 
-static Gomb fomenu_gombok[] = {
-    {"Folytatas", 0, 0, 0, 0},
-    {"Uj jatek",  0, 0, 0, 0},
-    {"AiChess",   0, 0, 0, 0},
-    {"Nevjegy",   0, 0, 0, 0},
-    {"Kilepes",   0, 0, 0, 0},
-};
-#define FOMENU_GOMB_DB (sizeof(fomenu_gombok) / sizeof(fomenu_gombok[0]))
+static App app;
 
-static int eger_elozo = 0;
-static int kivalasztott_gomb = -1;
-static int easter_egg_aktivalva = 0;
-static int van_folytathato_jatek = 0;
-static int uj_jatek_keresve = 0;
-
-// ============================================================
-//                    SEGEDFUGGVENYEK (UI & EGER)
-// ============================================================
-static int eger_benne(float x, float y, float w, float h) {
-    double mx = rajz_eger_x();
-    double my = rajz_eger_y();
-    return mx >= x && mx <= x + w && my >= y && my <= y + h;
+static bool kattintott_e(void) {
+    bool most = rajz_gomb(GLFW_MOUSE_BUTTON_LEFT);
+    bool katt = most && !app.eger_elozo;
+    app.eger_elozo = most;
+    return katt;
 }
 
-static int eger_kattintott(void) {
-    int most = rajz_gomb_lenyomva(GLFW_MOUSE_BUTTON_LEFT);
-    int kattintott = (most && !eger_elozo);
-    eger_elozo = most;
-    return kattintott;
+static void jatek_reset(void) {
+    tabla_init(&app.jatek);
+    memset(app.kijelolt, 0, sizeof(app.kijelolt));
 }
 
-static void szoveg_kozepre(const char *szoveg, float y, float meret, float r, float g, float b) {
-    float szel = rajz_ablak_szel();
-    float szoveg_szel = rajz_szoveg_szelesseg(szoveg, meret);
-    rajz_szoveg(szoveg, (szel - szoveg_szel) / 2.0f, y, meret, r, g, b);
-}
-
-static int gomb_rajzol_ui(float x, float y, float w, float h, const char *felirat, int aktiv) {
-    int folotte = eger_benne(x, y, w, h);
-
-    // Háttér és alsó díszkeret
-    if (folotte && aktiv) {
-        rajz_negyzet(x, y, w, h, SZIN_GOMB_AKTIV);
-        rajz_negyzet(x, y, w, 2.0f, SZIN_GOMB_KERET_A);
-    } else {
-        rajz_negyzet(x, y, w, h, SZIN_GOMB_ALAP);
-        rajz_negyzet(x, y, w, 2.0f, SZIN_GOMB_KERET_I);
-    }
-
-    // Gomb felirat
-    float t_szel = rajz_szoveg_szelesseg(felirat, GOMB_BETU_MERET);
-    float text_y = y + (h - GOMB_BETU_MERET) / 2.0f;
-    float text_x = x + (w - t_szel) / 2.0f;
-
-    if (!aktiv) {
-        rajz_szoveg(felirat, text_x, text_y, GOMB_BETU_MERET, SZIN_SZOVEG_ALAP);
-    } else if (folotte) {
-        rajz_szoveg(felirat, text_x, text_y, GOMB_BETU_MERET, SZIN_SZOVEG_AKTIV);
-    } else {
-        rajz_szoveg(felirat, text_x, text_y, GOMB_BETU_MERET, 0.85f, 0.85f, 0.85f);
-    }
-
-    return folotte;
-}
-
-// ============================================================
-//                       FOMENU
-// ============================================================
-static void fomenu_rajzol(void) {
-    int mag = rajz_ablak_mag();
-    int szel = rajz_ablak_szel();
-    rajz_torol(SZIN_HATT);
-
-    float ui = mag < UI_ALAP_MAGASSAG ? mag / UI_ALAP_MAGASSAG : 1.0f;
-    if (ui < 0.72f) ui = 0.72f;
-
-    float akt_cim_m   = CIM_MERET * ui;
-    float akt_alcim_m = ALCIM_MERET * ui;
-    float akt_gomb_w  = GOMB_W * ui;
-    float akt_gomb_h  = GOMB_H * ui;
-    float akt_gomb_k  = GOMB_KOZ * ui;
-
-    float blokk_mag = (akt_cim_m + 12.0f) + (akt_alcim_m + 50.0f) +
-                      (FOMENU_GOMB_DB * akt_gomb_h + (FOMENU_GOMB_DB - 1) * akt_gomb_k);
-
-    float y = (mag - blokk_mag) / 2.0f;
-    if (y < 18.0f) y = 18.0f;
-
-    szoveg_kozepre("ChessGL", y, akt_cim_m, SZIN_CIM);
-    y += akt_cim_m + 12.0f;
-
-    szoveg_kozepre("by arosdami", y, akt_alcim_m, SZIN_ALCIM);
-    y += akt_alcim_m + 50.0f;
-
-    float x = (szel - akt_gomb_w) / 2.0f;
-
-    for (size_t i = 0; i < FOMENU_GOMB_DB; i++) {
-        fomenu_gombok[i].x = x;
-        fomenu_gombok[i].y = y;
-        fomenu_gombok[i].w = akt_gomb_w;
-        fomenu_gombok[i].h = akt_gomb_h;
-
-        int aktiv = (i != 0 || van_folytathato_jatek);
-        gomb_rajzol_ui(x, y, akt_gomb_w, akt_gomb_h, fomenu_gombok[i].felirat, aktiv);
-
-        y += akt_gomb_h + akt_gomb_k;
-    }
-
-    szoveg_kozepre("F11 = teljes kepernyo     ESC = vissza", mag - 25.0f, SUGO_BETU_MERET, SZIN_ALCIM);
-}
-
-// ============================================================
-//                    AI NEHEZSEG MENU
-// ============================================================
-static void ai_nehezseg_rajzol(void) {
-    rajz_torol(SZIN_HATT);
-    const char *feliratok[] = {"Konnyu", "Normal", "Eros"};
-    float cim_m = 42.0f;
-
-    float y = (rajz_ablak_mag() - (cim_m + 55.0f + AI_NEHEZSEG_DB * GOMB_H +
-                                   (AI_NEHEZSEG_DB - 1) * GOMB_KOZ)) / 2.0f;
-
-    szoveg_kozepre("AI EROSSEG", y, cim_m, SZIN_CIM);
-    y += cim_m + 55.0f;
-
-    float x = (rajz_ablak_szel() - NEHEZSEG_GOMB_W) / 2.0f;
-    for (int i = 0; i < AI_NEHEZSEG_DB; i++) {
-        gomb_rajzol_ui(x, y, NEHEZSEG_GOMB_W, GOMB_H, feliratok[i], 1);
-        y += GOMB_H + GOMB_KOZ;
-    }
-
-    szoveg_kozepre("ESC = vissza a fomenube", rajz_ablak_mag() - 30.0f, SUGO_BETU_MERET, SZIN_ALCIM);
-}
-
-static int ai_nehezseg_kattintas(void) {
-    if (!eger_kattintott()) return 0;
-    float y = (rajz_ablak_mag() - (42.0f + 55.0f + AI_NEHEZSEG_DB * GOMB_H +
-                                   (AI_NEHEZSEG_DB - 1) * GOMB_KOZ)) / 2.0f;
-    y += 42.0f + 55.0f;
-
-    for (int i = 0; i < AI_NEHEZSEG_DB; i++) {
-        float x = (rajz_ablak_szel() - NEHEZSEG_GOMB_W) / 2.0f;
-        if (eger_benne(x, y, NEHEZSEG_GOMB_W, GOMB_H)) {
-            ai_nehezseg_beallit(i + 1);
-            return 1;
-        }
-        y += GOMB_H + GOMB_KOZ;
-    }
-    return 0;
-}
-
-// ============================================================
-//                       NEVJEGY
-// ============================================================
-static void nevjegy_rajzol(void) {
-    int szel = rajz_ablak_szel();
-    int mag  = rajz_ablak_mag();
-    rajz_torol(SZIN_HATT);
-
-    float scale = (mag < NEVJEGY_ALAP_MAG) ? mag / NEVJEGY_ALAP_MAG : 1.0f;
-    if (scale < 0.55f) scale = 0.55f;
-
-    float kep_sugar = 80.0f * scale;
-    float kep_sav   = 2 * kep_sugar + 30.0f * scale;
-    float cim_m     = 40.0f * scale;
-    float cim_sav   = cim_m + 30.0f * scale;
-    float cimke_m   = SUGO_BETU_MERET * scale;
-    float ertek_m   = 24.0f * scale;
-    float par_mag   = cimke_m + 6.0f * scale + ertek_m + 24.0f * scale;
-
-    float blokk_mag = kep_sav + cim_sav + 3 * par_mag + 120.0f * scale;
-    float y = (mag - blokk_mag) / 2.0f;
-    if (y < 15.0f) y = 15.0f;
-
-    if (creator_textura != 0) {
-        rajz_textura_kor(creator_textura, szel / 2.0f, y + kep_sugar, kep_sugar);
-    } else {
-        rajz_kor(szel / 2.0f, y + kep_sugar, kep_sugar, 0.35f, 0.65f, 0.80f);
-    }
-    y += kep_sav;
-
-    szoveg_kozepre("NEVJEGY", y, cim_m, SZIN_CIM);
-    y += cim_sav;
-
-    const char *cimkek[]  = { "Keszitette:", "Tantargy:", "Oktato:" };
-    const char *ertekek[] = { "Aros Damjan", "3D modellezes es jatekfejlesztes", "Dr. Mileff Peter" };
-
-    for (int i = 0; i < 3; i++) {
-        szoveg_kozepre(cimkek[i], y, cimke_m, SZIN_ALCIM);
-        y += cimke_m + 6.0f * scale;
-        szoveg_kozepre(ertekek[i], y, ertek_m, 0.95f, 0.92f, 0.78f);
-        y += ertek_m + 24.0f * scale;
-    }
-
-    szoveg_kozepre("GitHub:", y, cimke_m, SZIN_ALCIM);
-    y += cimke_m + 8.0f * scale;
-    szoveg_kozepre("github.com/arosdami/ChessGL", y, 18.0f * scale, 0.55f, 0.75f, 1.00f);
-    y += 60.0f * scale;
-
-    sziv_rajzol(szel / 2.0f, y + 18.0f * scale, 36.0f * scale, 0.95f, 0.20f, 0.30f);
-
-    szoveg_kozepre("Nyomj ESC-et a visszalepeshez!", mag - 25.0f, cimke_m, SZIN_ALCIM);
-}
-
-// ============================================================
-//                       KILEPES
-// ============================================================
-static void kilepes_rajzol(void) {
-    rajz_torol(SZIN_HATT);
-    int mag = rajz_ablak_mag();
-
-    szoveg_kozepre("Biztosan kilepsz?", mag / 2.0f - 80.0f, 44.0f, SZIN_CIM);
-    szoveg_kozepre("I = igen        N = nem", mag / 2.0f + 20.0f, ALCIM_MERET, SZIN_ALCIM);
-}
-
-// ============================================================
-//                  PANEL ELRENDEZES ES JATEK
-// ============================================================
-typedef struct { float x, y, w, h; } Teglalap;
-
-static void panelek_szamol(Teglalap *bal, Teglalap *jf, Teglalap *ja) {
-    int szel = rajz_ablak_szel();
-    int mag  = rajz_ablak_mag();
-
-    float margo = szel < PANEL_TORZSPONT ? PANEL_MARGO_KICSI : PANEL_MARGO_NAGY;
-    float koz   = szel < PANEL_TORZSPONT ? PANEL_KOZ_KICSI : PANEL_KOZ_NAGY;
-    float jobb_w = szel * 0.27f;
-    if (jobb_w < PANEL_JOBB_MIN) jobb_w = PANEL_JOBB_MIN;
-    if (jobb_w > PANEL_JOBB_MAX) jobb_w = PANEL_JOBB_MAX;
-
-    float bal_w = szel - 2 * margo - koz - jobb_w;
-    float also_sav = PANEL_ALSO_SAV;
-
-    bal->x = margo; bal->y = margo;
-    bal->w = bal_w; bal->h = mag - 2 * margo - also_sav;
-
-    float jx = margo + bal_w + koz;
-    float jfh = PANEL_FEJLEC_MAG;
-    jf->x = jx; jf->y = margo;
-    jf->w = jobb_w; jf->h = jfh;
-
-    ja->x = jx; ja->y = margo + jfh + koz;
-    ja->w = jobb_w; ja->h = mag - 2 * margo - jfh - koz - also_sav;
-}
-
-static void tabla_pozicio(Teglalap *panel, float *tx, float *ty, float *mezo) {
-    float belso = TABLA_BELSO_MARGO;
-    float r = panel->w < panel->h ? panel->w : panel->h;
-    r -= 2 * belso;
-    *mezo = r / MERET;
-    *tx = panel->x + (panel->w - r) / 2.0f;
-    *ty = panel->y + (panel->h - r) / 2.0f;
-}
-
-static void jatek_rajzol(JatekAllapot *j, int kijelolt[MERET][MERET]) {
-    rajz_torol(SZIN_HATT);
+static void jatek_katt(bool katt) {
+    Jatek *j = &app.jatek;
+    if (!katt || j->allapot != ALL_FUT) return;
+    if (menu_mod() == MOD_AI && j->kovetkezo == FEKETE) return;
 
     Teglalap bal, jf, ja;
-    panelek_szamol(&bal, &jf, &ja);
+    jatek_panelek(&bal, &jf, &ja);
 
-    rajz_negyzet(bal.x, bal.y, bal.w, bal.h, SZIN_PANEL_HATT);
+    float tx = 0, ty = 0, mezo = 0;
+    jatek_tabla_hely(&bal, &tx, &ty, &mezo);
 
-    float tx, ty, mezo;
-    tabla_pozicio(&bal, &tx, &ty, &mezo);
-    float tm = mezo * MERET;
-
-    rajz_negyzet(tx - 4, ty - 4, tm + 8, tm + 8, SZIN_TABLA_KERET);
-
-    for (int s = 0; s < MERET; s++) {
-        for (int o = 0; o < MERET; o++) {
-            float x = tx + o * mezo;
-            float y = ty + s * mezo;
-            int vilagos = (s + o) % 2 == 0;
-
-            if (vilagos) rajz_negyzet(x, y, mezo, mezo, SZIN_TABLA_VILAGOS);
-            else rajz_negyzet(x, y, mezo, mezo, SZIN_TABLA_SOTET);
-
-            if (kijelolt[s][o])
-                rajz_negyzet(x, y, mezo, mezo, SZIN_MEZO_KIJELOLT);
-
-            if (j->van_kivalasztva && j->kivalasztott_sor == s && j->kivalasztott_oszlop == o)
-                rajz_negyzet(x, y, mezo, mezo, SZIN_MEZO_VALASZT);
-
-            Babu b = j->tabla[s][o];
-            if (b.tipus != URES) babu_rajzol(b, x, y, mezo);
-        }
-    }
-
-    const char *oszlopok[8] = {"a","b","c","d","e","f","g","h"};
-    const char *sorok[8]    = {"8","7","6","5","4","3","2","1"};
-    float betu_m = mezo * 0.24f;
-    if (betu_m < 10.0f) betu_m = 10.0f;
-    if (betu_m > 18.0f) betu_m = 18.0f;
-
-    for (int o = 0; o < 8; o++) {
-        float w = rajz_szoveg_szelesseg(oszlopok[o], betu_m);
-        rajz_szoveg(oszlopok[o], tx + o * mezo + mezo/2.0f - w/2.0f, ty + tm + 6.0f, betu_m, SZIN_ALCIM);
-    }
-    for (int s = 0; s < 8; s++) {
-        rajz_szoveg(sorok[s], tx - betu_m - 4.0f, ty + s * mezo + mezo/2.0f - betu_m/2.0f, betu_m, SZIN_ALCIM);
-    }
-
-    // Felső Jobb Panel
-    rajz_negyzet(jf.x, jf.y, jf.w, jf.h, SZIN_GOMB_ALAP);
-    rajz_negyzet(jf.x, jf.y, jf.w, 3.0f, SZIN_GOMB_KERET_I);
-
-    float cw = rajz_szoveg_szelesseg("ChessGL", 36.0f);
-    rajz_szoveg("ChessGL", jf.x + (jf.w - cw)/2.0f, jf.y + 30.0f, 36.0f, SZIN_CIM);
-    float aw = rajz_szoveg_szelesseg("by arosdami", 16.0f);
-    rajz_szoveg("by arosdami", jf.x + (jf.w - aw)/2.0f, jf.y + 80.0f, 16.0f, 0.55f, 0.65f, 0.80f);
-    float kw = rajz_szoveg_szelesseg("OpenGL 3.3 Core", 12.0f);
-    rajz_szoveg("OpenGL 3.3 Core", jf.x + (jf.w - kw)/2.0f, jf.y + 115.0f, 12.0f, SZIN_ALCIM);
-
-    // Alsó Jobb Panel
-    rajz_negyzet(ja.x, ja.y, ja.w, ja.h, 0.10f, 0.16f, 0.12f);
-    rajz_negyzet(ja.x, ja.y, ja.w, 3.0f, SZIN_GOMB_KERET_A);
-
-    float px = ja.x + 15.0f;
-    float py = ja.y + 24.0f;
-
-    const char *mod = (menu_jatekmod() == MOD_GEP_ELLEN) ? "Mod: Gep ellen (AI)" : "Mod: 2 jatekos";
-    rajz_szoveg(mod, px, py, 13.0f, 0.55f, 0.70f, 0.60f);
-    py += 22.0f;
-
-    if (menu_jatekmod() == MOD_GEP_ELLEN) {
-        const char *ero = ai_nehezseg() == 1 ? "AI: konnyu" : (ai_nehezseg() == 2 ? "AI: normal" : "AI: eros");
-        rajz_szoveg(ero, px, py, 13.0f, 0.55f, 0.70f, 0.60f);
-        py += 22.0f;
-    }
-
-    rajz_szoveg("Kovetkezo:", px, py, 12.0f, 0.55f, 0.70f, 0.60f);
-    py += 18.0f;
-    const char *ki = (j->kovetkezo == FEHER) ? "Vilagos" : "Sotet";
-    float sz = (j->kovetkezo == FEHER) ? 0.95f : 0.35f;
-    rajz_szoveg(ki, px, py, 22.0f, sz, sz, sz);
-    py += 35.0f;
-
-    rajz_szoveg("Utolso lepes:", px, py, 12.0f, 0.55f, 0.70f, 0.60f);
-    py += 18.0f;
-    rajz_szoveg(j->utolso_lepes, px, py, 20.0f, 0.90f, 0.95f, 0.90f);
-    py += 40.0f;
-
-    if (j->jatek_vege == 1) {
-        rajz_szoveg("MATT!", px, py, 26.0f, 0.95f, 0.35f, 0.35f);
-        py += 40.0f;
-    }
-
-    if (easter_egg_aktivalva) {
-        rajz_szoveg("Easter Egg :)", px, py, 14.0f, 0.85f, 0.35f, 0.85f);
-    }
-
-    szoveg_kozepre("R  UJ JATEK        ESC  FOMENU        F11  TELJES KEPE", rajz_ablak_mag() - 34.0f, SUGO_BETU_MERET, SZIN_ALCIM);
-}
-
-// ============================================================
-//                  KATTINTAS ÉS CALLBACK
-// ============================================================
-static void fomenu_kattintas(void) {
-    if (!eger_kattintott()) return;
-    double mx = rajz_eger_x();
-    double my = rajz_eger_y();
-    for (size_t i = 0; i < FOMENU_GOMB_DB; i++) {
-        Gomb *g = &fomenu_gombok[i];
-        if (mx >= g->x && mx <= g->x + g->w && my >= g->y && my <= g->y + g->h) {
-            if (i == 0 && !van_folytathato_jatek) return;
-            kivalasztott_gomb = i;
-            return;
-        }
-    }
-}
-
-static void jatek_kattintas(JatekAllapot *j) {
-    if (menu_jatekmod() == MOD_GEP_ELLEN && j->kovetkezo == FEKETE) return;
-    if (j->jatek_vege) return;
-    if (!eger_kattintott()) return;
-
-    Teglalap bal, jf, ja;
-    panelek_szamol(&bal, &jf, &ja);
-    float tx, ty, mezo;
-    tabla_pozicio(&bal, &tx, &ty, &mezo);
-
-    double mx = rajz_eger_x();
-    double my = rajz_eger_y();
-
-    int o = (int)((mx - tx) / mezo);
-    int s = (int)((my - ty) / mezo);
-
+    int o = (int)((rajz_eger_x() - tx) / mezo);
+    int s = (int)((rajz_eger_y() - ty) / mezo);
     if (s < 0 || s >= MERET || o < 0 || o >= MERET) return;
 
-    if (!j->van_kivalasztva) {
-        Babu b = j->tabla[s][o];
+    if (!j->van_kiv) {
+        Babu b = j->mezo[s][o];
         if (b.tipus != URES && b.szin == j->kovetkezo) {
-            j->van_kivalasztva     = 1;
-            j->kivalasztott_sor    = s;
-            j->kivalasztott_oszlop = o;
+            j->van_kiv = true;
+            j->kiv_sor = s;
+            j->kiv_osz = o;
         }
-    } else {
-        if (s == j->kivalasztott_sor && o == j->kivalasztott_oszlop) {
-            j->van_kivalasztva = 0;
-            return;
-        }
-        if (lepes_vegrehajtas(j, j->kivalasztott_sor, j->kivalasztott_oszlop, s, o)) {
-            if (!van_legalis_lepes(j, j->kovetkezo)) j->jatek_vege = 1;
-            return;
-        }
-        Babu b = j->tabla[s][o];
-        if (b.tipus != URES && b.szin == j->kovetkezo) {
-            j->kivalasztott_sor    = s;
-            j->kivalasztott_oszlop = o;
-        }
+        return;
+    }
+
+    if (s == j->kiv_sor && o == j->kiv_osz) {
+        j->van_kiv = false;
+        return;
+    }
+
+    if (lepes_lep(j, j->kiv_sor, j->kiv_osz, s, o)) return;
+
+    Babu b = j->mezo[s][o];
+    if (b.tipus != URES && b.szin == j->kovetkezo) {
+        j->kiv_sor = s;
+        j->kiv_osz = o;
     }
 }
 
-static void ablak_meret_callback(GLFWwindow *w, int szel, int mag) {
-    (void)w;
-    rajz_ablak_meret(szel, mag);
+static void ai_lep(void) {
+    int sr = 0, so = 0, cr = 0, co = 0;
+    if (!ai_valaszt(&app.jatek, FEKETE, &sr, &so, &cr, &co)) return;
+    lepes_lep(&app.jatek, sr, so, cr, co);
 }
 
-static void billentyu_callback(GLFWwindow *w, int key, int sc, int act, int mod) {
-    (void)sc; (void)mod;
+// C11 6.3.2.2 (void cast nem hasznalt parameterhez) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+static void meret_cb(GLFWwindow *w, int szel, int mag) {
+    (void)w;
+    rajz_meret(szel, mag);
+}
+
+static void billentyu_cb(GLFWwindow *w, int key, int sc, int act, int mod) {
+    (void)sc;
+    (void)mod;
     if (act != GLFW_PRESS) return;
 
+    Kepernyo k = menu_akt();
     if (key == GLFW_KEY_ESCAPE) {
-        Kepernyo k = menu_aktualis();
-        if (k == KEPERNYO_JATEK || k == KEPERNYO_NEVJEGY || k == KEPERNYO_AI_NEHEZSEG) {
-            menu_valtas(KEPERNYO_FOMENU);
-        } else if (k == KEPERNYO_FOMENU) {
-            glfwSetWindowShouldClose(w, 1);
+        if (k == KEP_JATEK || k == KEP_NEVJEGY || k == KEP_AI) {
+            menu_valt(KEP_MENU);
+        } else if (k == KEP_MENU) {
+            glfwSetWindowShouldClose(w, GLFW_TRUE);
         }
+    } else if (key == GLFW_KEY_F11) {
+        rajz_teljes_kep(!rajz_teljes_e());
+    } else if (key == GLFW_KEY_R && k == KEP_JATEK) {
+        app.uj_jatek = true;
+    } else if (key == GLFW_KEY_E) {
+        app.easter_egg = !app.easter_egg;
     }
-    if (key == GLFW_KEY_F11) rajz_teljes_kepernyo(!rajz_teljes_kepernyos());
-    if (key == GLFW_KEY_R && menu_aktualis() == KEPERNYO_JATEK) uj_jatek_keresve = 1;
-    if (key == GLFW_KEY_E) easter_egg_aktivalva = !easter_egg_aktivalva;
 }
 
-static void jatek_ujraindit(JatekAllapot *j, int kijelolt[MERET][MERET]) {
-    tabla_inicializalas(j);
-    memset(kijelolt, 0, sizeof(int) * MERET * MERET);
+static void menu_frissit(bool katt) {
+    menu_fo_rajzol(app.folytathato);
+
+    switch (menu_fo_katt(katt, app.folytathato)) {
+        case GOMB_FOLYTAT:
+            menu_valt(KEP_JATEK);
+            break;
+        case GOMB_UJ:
+            jatek_reset();
+            menu_mod_beallit(MOD_2P);
+            app.folytathato = true;
+            menu_valt(KEP_JATEK);
+            break;
+        case GOMB_AI:
+            menu_valt(KEP_AI);
+            break;
+        case GOMB_NEVJEGY:
+            menu_valt(KEP_NEVJEGY);
+            break;
+        case GOMB_KILEP:
+            menu_valt(KEP_KILEP);
+            break;
+        case GOMB_NINCS:
+        default:
+            break;
+    }
 }
 
-static void ai_lep(JatekAllapot *j) {
-    int sr, so, cr, co;
-    if (!ai_lepest_valaszt(j, FEKETE, &sr, &so, &cr, &co)) return;
-    lepes_vegrehajtas(j, sr, so, cr, co);
-    if (!van_legalis_lepes(j, j->kovetkezo)) j->jatek_vege = 1;
+static void ai_menu_frissit(bool katt) {
+    menu_ai_rajzol();
+
+    AiSzint sz = AI_KONNYU;
+    if (menu_ai_katt(katt, &sz)) {
+        ai_szint_beallit(sz);
+        jatek_reset();
+        menu_mod_beallit(MOD_AI);
+        app.folytathato = true;
+        menu_valt(KEP_JATEK);
+    }
 }
 
-// ============================================================
-//                       MAIN
-// ============================================================
+static void jatek_frissit(bool katt) {
+    if (app.uj_jatek) {
+        jatek_reset();
+        app.uj_jatek = false;
+    }
+
+    memset(app.kijelolt, 0, sizeof(app.kijelolt));
+    if (app.jatek.van_kiv) {
+        lepesek_keres(&app.jatek, app.jatek.kiv_sor, app.jatek.kiv_osz, app.kijelolt);
+    }
+
+    jatek_rajzol(&app.jatek, app.kijelolt, app.easter_egg);
+    jatek_katt(katt);
+
+    if (menu_mod() == MOD_AI &&
+        app.jatek.kovetkezo == FEKETE &&
+        app.jatek.allapot == ALL_FUT) {
+        ai_lep();
+    }
+}
+
+// C11 5.1.2.2.1 (main), 7.22 (EXIT_SUCCESS / EXIT_FAILURE) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
 int main(void) {
-    if (!rajz_inicializalas()) {
-        printf("Hiba: nem sikerult inicializalni az OpenGL ablakot.\n");
-        return 1;
+    if (!config_betolt(CFG_UT)) return EXIT_FAILURE;
+
+    if (!rajz_init()) {
+        fprintf(stderr, "Nem sikerult inicializalni az ablakot.\n");
+        return EXIT_FAILURE;
     }
 
-    GLFWwindow *w = glfwGetCurrentContext();
-    glfwSetWindowTitle(w, "ChessGL by arosdami");
-    glfwSetWindowSizeCallback(w, ablak_meret_callback);
-    glfwSetKeyCallback(w, billentyu_callback);
+    GLFWwindow *ablak = glfwGetCurrentContext();
+    glfwSetWindowSizeCallback(ablak, meret_cb);
+    glfwSetKeyCallback(ablak, billentyu_cb);
 
-    rajz_teljes_kepernyo(1);
+    if (cfg.teljes_kep) rajz_teljes_kep(true);
 
-    {
-        int akt_w, akt_h;
-        glfwGetFramebufferSize(w, &akt_w, &akt_h);
-        rajz_ablak_meret(akt_w, akt_h);
-    }
+    menu_init();
+    babu_tex_beallit(rajz_tex_betolt(cfg.tex_babuk));
+    menu_kep_beallit(rajz_tex_betolt(cfg.tex_kep));
 
-    menu_inicializalas();
+    jatek_reset();
 
-    printf("--- Texturak betoltese ---\n");
-    unsigned int babuk_tex = rajz_textura_betolt("resources/babuk.png");
-    babu_textura_beallit(babuk_tex);
+    while (!rajz_bezarva()) {
+        bool katt = kattintott_e();
 
-    creator_textura = rajz_textura_betolt("resources/creator.png");
-    printf("creator_textura = %u\n", creator_textura);
-    printf("--------------------------\n");
-
-    JatekAllapot jatek;
-    tabla_inicializalas(&jatek);
-    int kijelolt[MERET][MERET];
-    memset(kijelolt, 0, sizeof(kijelolt));
-
-    printf("ChessGL by arosdami elindult.\n");
-
-    while (!rajz_ablak_bezarva()) {
-        Kepernyo k = menu_aktualis();
-
-        if (k == KEPERNYO_FOMENU) {
-            fomenu_rajzol();
-            fomenu_kattintas();
-            if (kivalasztott_gomb == 0 && van_folytathato_jatek) {
-                menu_valtas(KEPERNYO_JATEK);
-                kivalasztott_gomb = -1;
-            } else if (kivalasztott_gomb == 1) {
-                jatek_ujraindit(&jatek, kijelolt);
-                menu_jatekmod_beallit(MOD_KET_JATEKOS);
-                van_folytathato_jatek = 1;
-                menu_valtas(KEPERNYO_JATEK);
-                kivalasztott_gomb = -1;
-            } else if (kivalasztott_gomb == 2) {
-                menu_valtas(KEPERNYO_AI_NEHEZSEG);
-                kivalasztott_gomb = -1;
-            } else if (kivalasztott_gomb == 3) {
-                menu_valtas(KEPERNYO_NEVJEGY);
-                kivalasztott_gomb = -1;
-            } else if (kivalasztott_gomb == 4) {
-                menu_valtas(KEPERNYO_KILEPES);
-                kivalasztott_gomb = -1;
-            }
-        } else if (k == KEPERNYO_AI_NEHEZSEG) {
-            ai_nehezseg_rajzol();
-            if (ai_nehezseg_kattintas()) {
-                jatek_ujraindit(&jatek, kijelolt);
-                menu_jatekmod_beallit(MOD_GEP_ELLEN);
-                van_folytathato_jatek = 1;
-                menu_valtas(KEPERNYO_JATEK);
-            }
-        } else if (k == KEPERNYO_JATEK) {
-            if (uj_jatek_keresve) {
-                jatek_ujraindit(&jatek, kijelolt);
-                uj_jatek_keresve = 0;
-            }
-            memset(kijelolt, 0, sizeof(kijelolt));
-            if (jatek.van_kivalasztva) {
-                lepesek_listazasa(&jatek, jatek.kivalasztott_sor, jatek.kivalasztott_oszlop, kijelolt);
-            }
-            jatek_rajzol(&jatek, kijelolt);
-            jatek_kattintas(&jatek);
-
-            if (menu_jatekmod() == MOD_GEP_ELLEN && jatek.kovetkezo == FEKETE && !jatek.jatek_vege) {
-                ai_lep(&jatek);
-            }
-        } else if (k == KEPERNYO_NEVJEGY) {
-            nevjegy_rajzol();
-        } else if (k == KEPERNYO_KILEPES) {
-            kilepes_rajzol();
-            if (glfwGetKey(w, GLFW_KEY_I) == GLFW_PRESS) glfwSetWindowShouldClose(w, 1);
-            if (glfwGetKey(w, GLFW_KEY_N) == GLFW_PRESS) menu_valtas(KEPERNYO_FOMENU);
+        switch (menu_akt()) {
+            case KEP_MENU:    menu_frissit(katt);    break;
+            case KEP_AI:      ai_menu_frissit(katt); break;
+            case KEP_JATEK:   jatek_frissit(katt);   break;
+            case KEP_NEVJEGY: menu_nevjegy_rajzol(); break;
+            case KEP_KILEP:
+                menu_kilep_rajzol();
+                if (glfwGetKey(ablak, GLFW_KEY_I) == GLFW_PRESS) {
+                    glfwSetWindowShouldClose(ablak, GLFW_TRUE);
+                }
+                if (glfwGetKey(ablak, GLFW_KEY_N) == GLFW_PRESS) {
+                    menu_valt(KEP_MENU);
+                }
+                break;
         }
 
-        rajz_eszkozok_cserel();
+        rajz_frissit();
     }
 
-    rajz_bezaras();
-    return 0;
+    rajz_bezar();
+    return EXIT_SUCCESS;
 }

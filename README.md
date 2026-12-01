@@ -1,189 +1,159 @@
-
 <div align="center">
   <img src="screenshots/logo.png" alt="ChessGL logo" width="800" />
 </div>
 
 <div align="center">
-  <a href="https://github.com/arosdami/ChessGL"><img src="https://img.shields.io/badge/GitHub-Repo-181717?style=for-the-badge&logo=github" alt="GitHub repo" /></a>
+  <a href="https://github.com/arosdami/ChessGL"><img src="https://img.shields.io/badge/GitHub-Repo-181717?style=for-the-badge&logo=github" alt="GitHub repository" /></a>
   <a href="https://github.com/arosdami/ChessGL/releases"><img src="https://img.shields.io/badge/Release-Download-2ea44f?style=for-the-badge" alt="Download release" /></a>
-  <a href="#build--run"><img src="https://img.shields.io/badge/Build-Run-0A66C2?style=for-the-badge" alt="Build and run" /></a>
+  <a href="#build-and-run"><img src="https://img.shields.io/badge/Build-Run-0A66C2?style=for-the-badge" alt="Build and run" /></a>
   <a href="#gameplay"><img src="https://img.shields.io/badge/How_to_Play-FFB000?style=for-the-badge" alt="How to play" /></a>
 </div>
 
 <p align="center">
-Egy modern, C nyelven íródott sakkjáték, amely OpenGL 3.3 Core Profile grafikai motorral rendereli a sakktáblát, a menüt és a figurákat. A projekt egy egyetemi bemutató és játékfejlesztési feladat eredménye, saját shader-ekkel, saját sakk-logikával és gép elleni játékmóddal.
-
+  A chess program written in strict <strong>ISO C11</strong> (<code>ISO/IEC 9899:2011</code>), featuring <strong>OpenGL 3.3 Core Profile</strong> rendering,
+  external configuration, local two-player gameplay, and a Minimax + alpha-beta AI opponent.
 </p>
 
-## Jellemzők
+## Features
 
-- Kétjátékos mód ugyanazon a gépen, felváltva lépéssel
-- AI ellen játszható mód (minimax + alpha-beta vágás)
-- Teljes sakklogika:
-  - normál lépések minden bábúhoz
-  - ütésvizsgálat
-  - gyalogátváltozás
-  - sakk, matt és patt felismerés
-- Sötét, modern felület és főmenü
-- Textúrázott sakkfigurák sprite sheet-ből
-- Kijelölt bábu és lehetséges lépések vizuális jelölése
-- Teljes képernyős mód (`F11`)
-- Saját EXE ikon és ablakikon
+- Local two-player mode with alternating turns
+- Single-player mode against AI with three difficulty levels (**Easy**, **Normal**, **Hard** — Minimax with alpha-beta pruning)
+- Full chess rule set: piece movement, captures, pawn promotion, castling, *en passant*, check, checkmate, and stalemate
+- Visual highlighting of selected pieces and valid destination squares
+- Dark-themed main menu, AI difficulty menu, About screen, and in-game HUD
+- 2D chess pieces loaded from a sprite sheet and built-in 5×7 ASCII bitmap font
+- External configuration file (`resources/config.cfg`) for window settings, colors, UI dimensions, asset paths, and AI weights
+- Fullscreen mode toggled with `F11` and embedded Windows application icon
 
-![Játéktér](screenshots/sakk.png)
+![Gameplay screenshot](screenshots/sakk.png)
 
-## Technológiák
+## Technologies
 
-- Nyelv: C (C11)
-- Grafika: OpenGL 3.3 Core Profile
-- Ablakkezelés: GLFW 3.x
-- OpenGL függvénybetöltés: GLAD
-- Képbetöltés: stb_image.h
-- Fordító: GCC / MinGW-w64
+- **Language:** ISO C11 (`ISO/IEC 9899:2011` / [WG14 N1570](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf))
+- **Graphics:** OpenGL 3.3 Core Profile + custom GLSL 3.30 shaders
+- **Window management and input:** GLFW 3.x
+- **OpenGL function loading:** GLAD
+- **Image loading:** `stb_image.h`
+- **Compiler:** GCC / MinGW-w64 (MSYS2 UCRT64)
 
-## Szükséges környezet
+## Build and Run
 
-A projekt Windows rendszeren készül és fut, MinGW-w64 GCC-vel. A repo már tartalmazza a szükséges GLFW és GLAD fájlokat is.
+### Prebuilt Binary (Windows)
 
-### Könyvtárak és erőforrások
+Download the ready-to-run `ChessGL.exe` from the [GitHub Releases](https://github.com/arosdami/ChessGL/releases) page.
 
-- `lib/` – GLFW statikus könyvtárak
-- `include/` – GLAD és stb_image fejlécfájlok
-- `src/` – a játék forráskódja
-- `shaders/` – OpenGL vertex/fragment shader fájlok
-- `resources/` – ikonok, textúrák, képek
-- `screenshots/` – képernyőképek a dokumentációhoz
+### Manual Compilation
 
+The GLFW static libraries, GLAD, and `stb_image.h` are included in the repository, so no external package manager is required.
 
-Ez buildeli a programot, és elindítja a `ChessGL.exe` fájlt.
-
-## Manuális fordítás
-
-Nyisd meg a PowerShellt a projekt gyökerében, majd add ki:
+From the project root directory in the MSYS2 UCRT64 environment:
 
 ```bat
 windres resources\ikon.rc -O coff -o resources\ikon.o
 
-gcc -Wall -Wextra -std=c11 -Iinclude -Isrc ^
-    src\main.c src\tabla.c src\rajz.c src\menu.c src\ai.c src\babu.c src\glad.c src\stb_impl.c ^
+gcc -fsyntax-only -std=c11 -pedantic-errors -Wall -Wextra -Iinclude -Isrc ^
+    src\main.c src\jatek_rajz.c src\tabla.c src\rajz.c src\menu.c src\ai.c src\babu.c src\config.c
+
+gcc -mwindows -Wall -Wextra -std=c11 -Iinclude -Isrc ^
+    src\main.c src\jatek_rajz.c src\tabla.c src\rajz.c src\menu.c src\ai.c src\babu.c src\config.c src\glad.c src\stb_impl.c ^
     resources\ikon.o ^
     -o ChessGL.exe ^
     -Llib -lglfw3 -lopengl32 -lgdi32 -lm
 ```
 
-Ez létrehozza a fordított futtatható fájlt:
+To launch the application:
 
 ```bat
-.\ChessGL.exe
+ChessGL.exe
 ```
 
-Ha csak ikon nélkül akarod fordítani, a `resources\ikon.o` részt elhagyhatod.
+*(If you want to build without the Windows icon, omit `windres` and `resources\ikon.o`.)*
 
-## Irányítás
+## Controls
 
-| Gomb | Funkció |
-|------|---------|
-| Bal egérgomb | Bábu kiválasztása, majd célmező kijelölése / lépés végrehajtása |
-| ESC | Vissza a főmenübe vagy kilépés |
-| R | Új játék indítása az aktuális módban |
-| F11 | Teljes képernyő ki/be |
+| Key / Input | Action |
+|---|---|
+| Left mouse button | Select a piece, then select its destination square |
+| `ESC` | Return to the main menu (or exit from the main menu) |
+| `R` | Restart the current game mode |
+| `F11` | Toggle fullscreen mode |
 
-## Játékmenet
+## Gameplay
 
-1. Indítás után a főmenüben válaszd az `Új játék` vagy az `AiChess` opciót.
-2. Az AI módnál kiválasztható a nehézségi szint: könnyű, normál vagy erős.
-3. Kattints a saját bábudra a sakktáblán.
-4. A lehetséges lépések zölddel lesznek jelölve.
-5. Kattints a célmezőre a lépés végrehajtásához.
-6. `ESC` segítségével visszaléphetsz a főmenübe, és a `Folytatás` gombbal visszatérhetsz a játékhoz.
-7. A játék addig tart, amíg valamelyik játékos mattot kap, vagy a pozíció pattállásba kerül.
+1. Launch the application and select **Uj jatek** (local two-player mode) or **AiChess** (play against the computer).
+2. In AI mode, choose a difficulty level: **Konnyu** (Easy), **Normal**, or **Eros** (Hard).
+3. Click a piece to highlight all legal destination squares.
+4. Click a highlighted square to make the move.
+5. Press `ESC` to return to the menu; choose **Folytatas** (Continue) to resume the current game.
+6. The game ends automatically on checkmate (`MATT!`) or stalemate (`PATT!`).
 
-## Projekt struktúra
+## Project Structure
+
+Generated binaries (`ChessGL.exe`, `*.o`), local build scripts, workspace files, and private study docs are excluded via `.gitignore`.
 
 ```text
 ChessGL/
-├── ChessGL.exe             # Fordított futtatható program
-├── glfw3.dll               # GLFW DLL
-├── README.md               # Projekt leírás
-├── LICENSE                 # Licenc
-├── lib/                    # GLFW statikus könyvtárak
-├── include/                # GLAD és stb_image fejlécfájlok
-├── shaders/                # OpenGL shader fájlok
-│   ├── vertex.glsl
-│   └── fragment.glsl
-├── resources/              # Ikonok, textúrák és képek
-│   ├── sakk.ico
-│   ├── icon.png
+├── .gitignore
+├── LICENSE
+├── README.md
+├── include/
+│   ├── glad/
+│   │   └── glad.h
+│   ├── GLFW/
+│   │   ├── glfw3.h
+│   │   └── glfw3native.h
+│   ├── KHR/
+│   │   └── khrplatform.h
+│   └── stb_image.h
+├── lib/
+│   ├── libglfw3.a
+│   └── libglfw3dll.a
+├── resources/
+│   ├── config.cfg
 │   ├── babuk.png
+│   ├── babuk.svg
 │   ├── creator.png
+│   ├── icon.png
 │   ├── ikon.rc
-│   └── ikon.o              # Opcionális fordítási objektum
-├── screenshots/            # Képernyőképek a dokumentációhoz
+│   └── sakk.ico
+├── screenshots/
 │   ├── logo.png
 │   ├── mainmenu.png
 │   └── sakk.png
-├── src/                    # Forrásfájlok
-│   ├── main.c
-│   ├── tabla.c / tabla.h
-│   ├── rajz.c / rajz.h
-│   ├── babu.c / babu.h
-│   ├── menu.c / menu.h
-│   ├── ai.c / ai.h
-│   ├── glad.c
-│   ├── stb_impl.c
-│   └── ...
-└── .gitignore
+├── shaders/
+│   ├── fragment.glsl
+│   └── vertex.glsl
+└── src/
+    ├── main.c
+    ├── tabla.h / tabla.c
+    ├── ai.h / ai.c
+    ├── rajz.h / rajz.c
+    ├── babu.h / babu.c
+    ├── config.h / config.c
+    ├── menu.h / menu.c
+    ├── jatek_rajz.h / jatek_rajz.c
+    ├── glad.c
+    └── stb_impl.c
 ```
 
-## Fejlesztési megjegyzések
+## Implementation Details
 
-- A program nem használ külső 3D modellt, a sakkfigurák egyetlen sprite sheet textúrából töltődnek be.
-- A szöveg renderelése saját bitmap fonttal történik.
-- A shader fájlok külön mappában vannak (`shaders/`).
-- Az AI minimax algoritmust használ alpha-beta vágással.
-- A textúrák betöltéséhez a `stb_image.h` header-only könyvtár szolgál.
+- All project source files compile cleanly under strict `gcc -std=c11 -pedantic-errors -Wall -Wextra` with inline ISO/IEC 9899:2011 (N1570) section references.
+- All colors, UI dimensions, asset paths, and AI piece weights are loaded at runtime from `resources/config.cfg`.
+- Rendering uses a 2D sprite sheet and custom GLSL 3.30 vertex/fragment shaders (including a circular alpha mask for the profile photo).
+- The computer opponent uses Minimax with alpha-beta pruning and full chess move semantics (including castling, *en passant*, promotion, checkmate, and stalemate detection).
 
-## Ismert korlátozások
+## Author and Course
 
-- Nincs sáncolás és en passant támogatás
-- Az AI nem mindig veszi észre a közvetlen matt- vagy veszélyhelyzetet, csak az anyagi előnyt számolja
+- **Author:** Aros Damján
+- **Course:** 3D Modeling and Game Development
+- **Instructor:** Dr. Péter Mileff
 
-## Készítette
+## Repository
 
-- Név: Aros Damján
-- Tantárgy: 3D modellezés és játékfejlesztés
-- Oktató: Dr. Mileff Péter
+- GitHub: [arosdami/ChessGL](https://github.com/arosdami/ChessGL)
+- XERJ Reference Corpus: [arosdami](https://hub.xerj.org/contributors/arosdami)
 
-## GitHub
+## License
 
-https://github.com/arosdami/ChessGL
-
-## Licenc
-
-Ez a projekt a [MIT License](LICENSE) feltételei alapján kerül kiadásra.
-
-A licenc lehetővé teszi, hogy a szoftvert szabadon használni, másolni, módosítani és terjeszteni lehessen, mindaddig, amíg a szerzői jogi megjegyzés és a licenc szövege megmarad a másolatokban és a módosított változatokban is.
-
-A szoftver „adott állapotában” kerül biztosításra, mindenféle garancia nélkül, beleértve, de nem kizárólag a forgalomképességre, egy adott célra való alkalmasságra és nem sértő jellegre vonatkozó garanciákat.
-
-A teljes szöveg elérhető a [LICENSE](LICENSE) fájlban.
-
-> Copyright (c) 2026 Aros Damján
->
-> Permission is hereby granted, free of charge, to any person obtaining a copy
-> of this software and associated documentation files (the "Software"), to deal
-> in the Software without restriction, including without limitation the rights
-> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-> copies of the Software, and to permit persons to whom the Software is
-> furnished to do so, subject to the following conditions:
->
-> The above copyright notice and this permission notice shall be included in all
-> copies or substantial portions of the Software.
->
-> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-> SOFTWARE.
+This project is distributed under the terms of the [MIT License](LICENSE).

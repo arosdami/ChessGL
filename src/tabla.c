@@ -1,443 +1,375 @@
 #include "tabla.h"
-#include <string.h>
+
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
-// ============================================================
-//                    SEGEDFUGGVENYEK
-// ============================================================
-static Szin ellenfel(Szin s) {
-    return (s == FEHER) ? FEKETE : FEHER;
+enum {
+    SOR_S_TISZT  = 0,
+    SOR_S_GYALOG = 1,
+    SOR_F_GYALOG = 6,
+    SOR_F_TISZT  = 7
+};
+
+enum {
+    OSZ_A = 0,
+    OSZ_B = 1,
+    OSZ_C = 2,
+    OSZ_D = 3,
+    OSZ_E = 4,
+    OSZ_F = 5,
+    OSZ_G = 6,
+    OSZ_H = 7
+};
+
+enum {
+    IRANY_F = -1,
+    IRANY_S = 1,
+    EGY     = 1,
+    KETTO   = 2
+};
+
+static const Babu URES_B = {URES, NINCS_SZIN};
+
+static Szin masik(Szin sz) {
+    return (sz == FEHER) ? FEKETE : FEHER;
 }
 
-static int ervenyes(int sor, int oszlop) {
-    return sor >= 0 && sor < MERET && oszlop >= 0 && oszlop < MERET;
+static bool benne(int s, int o) {
+    return s >= 0 && s < MERET && o >= 0 && o < MERET;
 }
 
-static int ures_mezot_ellenoriz(JatekAllapot *j, int sor, int oszlop) {
-    return j->tabla[sor][oszlop].tipus == URES;
+static bool ures_e(const Jatek *j, int s, int o) {
+    return j->mezo[s][o].tipus == URES;
 }
 
-static int sajat_babu_e(JatekAllapot *j, int sor, int oszlop, Szin szin) {
-    return j->tabla[sor][oszlop].tipus != URES &&
-           j->tabla[sor][oszlop].szin == szin;
+static bool sajat_e(const Jatek *j, int s, int o, Szin sz) {
+    return j->mezo[s][o].tipus != URES && j->mezo[s][o].szin == sz;
 }
 
-static int ellenfel_babu_e(JatekAllapot *j, int sor, int oszlop, Szin szin) {
-    return j->tabla[sor][oszlop].tipus != URES &&
-           j->tabla[sor][oszlop].szin != szin;
+static bool ellenfel_e(const Jatek *j, int s, int o, Szin sz) {
+    return j->mezo[s][o].tipus != URES && j->mezo[s][o].szin != sz;
 }
 
-// ============================================================
-//                    TABLA INICIALIZALAS
-// ============================================================
-void tabla_inicializalas(JatekAllapot *j) {
-    for (int s = 0; s < MERET; s++)
-        for (int o = 0; o < MERET; o++)
-            j->tabla[s][o] = (Babu){URES, NINCS_SZIN};
+// C11 6.2.2 (static forward deklaracio) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+static bool tamadott_e(const Jatek *j, int cs, int co, Szin tamado);
 
-    BabuTipus hatso[MERET] = {
+// C11 6.5.2.5 (compound literal), 7.24.6.1 (memset), 7.21.6.5 (snprintf) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+void tabla_init(Jatek *j) {
+    static const BabuTipus TISZTEK[MERET] = {
         BASTYA, HUSZAR, FUTO, KIRALYNO, KIRALY, FUTO, HUSZAR, BASTYA
     };
 
+    memset(j, 0, sizeof(*j));
+
     for (int o = 0; o < MERET; o++) {
-        j->tabla[0][o] = (Babu){hatso[o], FEKETE};
-        j->tabla[1][o] = (Babu){GYALOG,  FEKETE};
-        j->tabla[6][o] = (Babu){GYALOG,  FEHER};
-        j->tabla[7][o] = (Babu){hatso[o], FEHER};
+        j->mezo[SOR_S_TISZT][o]  = (Babu){TISZTEK[o], FEKETE};
+        j->mezo[SOR_S_GYALOG][o] = (Babu){GYALOG,     FEKETE};
+        j->mezo[SOR_F_GYALOG][o] = (Babu){GYALOG,     FEHER};
+        j->mezo[SOR_F_TISZT][o]  = (Babu){TISZTEK[o], FEHER};
     }
 
     j->kovetkezo = FEHER;
-    j->kivalasztott_sor   = -1;
-    j->kivalasztott_oszlop= -1;
-    j->van_kivalasztva    = 0;
-    j->jatek_vege         = 0;
-    strcpy(j->utolso_lepes, "-");
-
-    j->feher_kiraly_mozdult    = 0;
-    j->fekete_kiraly_mozdult   = 0;
-    j->feher_bastya_a_mozdult  = 0;
-    j->feher_bastya_h_mozdult  = 0;
-    j->fekete_bastya_a_mozdult = 0;
-    j->fekete_bastya_h_mozdult = 0;
-
-    j->en_passant_sor    = -1;
-    j->en_passant_oszlop = -1;
+    j->kiv_sor   = NINCS;
+    j->kiv_osz   = NINCS;
+    j->van_kiv   = false;
+    j->allapot   = ALL_FUT;
+    j->ep_sor    = NINCS;
+    j->ep_osz    = NINCS;
+    snprintf(j->utolso, sizeof(j->utolso), "-");
 }
 
-// ============================================================
-//                    GYALOG
-// ============================================================
-static int gyalog_szabalyos(JatekAllapot *j, int sr, int so, int cr, int co) {
-    Babu b = j->tabla[sr][so];
-    int irany     = (b.szin == FEHER) ? -1 : 1;
-    int kezdo_sor = (b.szin == FEHER) ?  6 : 1;
-    int ds        = cr - sr;
-    int dob       = co - so;
+// C11 7.22.6.1 (abs) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+static bool gyalog_jo(const Jatek *j, int sr, int so, int cr, int co) {
+    Babu b = j->mezo[sr][so];
+    int irany = (b.szin == FEHER) ? IRANY_F : IRANY_S;
+    int alap  = (b.szin == FEHER) ? SOR_F_GYALOG : SOR_S_GYALOG;
+    int ds    = cr - sr;
+    int dob   = co - so;
 
-    // Egyenes előre
     if (dob == 0) {
-        if (ds == irany && ures_mezot_ellenoriz(j, cr, co)) return 1;
-        if (sr == kezdo_sor && ds == 2 * irany &&
-            ures_mezot_ellenoriz(j, sr + irany, so) &&
-            ures_mezot_ellenoriz(j, cr, co)) return 1;
-        return 0;
-    }
-
-    // Átlós ütés
-    if (abs(dob) == 1 && ds == irany) {
-        // Normál ütés
-        if (ellenfel_babu_e(j, cr, co, b.szin)) return 1;
-
-        // En passant
-        if (j->en_passant_sor == cr && j->en_passant_oszlop == co) {
-            // Az en passant mező mögött kell lennie az ellenfél gyalogjának
-            return 1;
+        if (ds == irany && ures_e(j, cr, co)) return true;
+        if (sr == alap && ds == KETTO * irany &&
+            ures_e(j, sr + irany, so) && ures_e(j, cr, co)) {
+            return true;
         }
+        return false;
     }
-    return 0;
+
+    if (abs(dob) == EGY && ds == irany) {
+        if (ellenfel_e(j, cr, co, b.szin)) return true;
+        if (j->ep_sor == cr && j->ep_osz == co) return true;
+    }
+    return false;
 }
 
-// ============================================================
-//                    BASTYA
-// ============================================================
-static int bastya_szabalyos(JatekAllapot *j, int sr, int so, int cr, int co) {
-    if (sr != cr && so != co) return 0;
+static bool ut_szabad(const Jatek *j, int sr, int so, int cr, int co) {
     int ds  = (cr > sr) - (cr < sr);
     int dob = (co > so) - (co < so);
-    int s = sr + ds, o = so + dob;
+    int s = sr + ds;
+    int o = so + dob;
+
     while (s != cr || o != co) {
-        if (j->tabla[s][o].tipus != URES) return 0;
-        s += ds; o += dob;
+        if (!ures_e(j, s, o)) return false;
+        s += ds;
+        o += dob;
     }
-    return 1;
+    return true;
 }
 
-// ============================================================
-//                    FUTÓ
-// ============================================================
-static int futo_szabalyos(JatekAllapot *j, int sr, int so, int cr, int co) {
-    if (abs(cr - sr) != abs(co - so)) return 0;
-    int ds  = (cr > sr) - (cr < sr);
-    int dob = (co > so) - (co < so);
-    int s = sr + ds, o = so + dob;
-    while (s != cr && o != co) {
-        if (j->tabla[s][o].tipus != URES) return 0;
-        s += ds; o += dob;
-    }
-    return 1;
+static bool bastya_jo(const Jatek *j, int sr, int so, int cr, int co) {
+    if (sr != cr && so != co) return false;
+    return ut_szabad(j, sr, so, cr, co);
 }
 
-// ============================================================
-//                    HUSZÁR (L-ALAK)
-// ============================================================
-static int huszar_szabalyos(int sr, int so, int cr, int co) {
+static bool futo_jo(const Jatek *j, int sr, int so, int cr, int co) {
+    if (abs(cr - sr) != abs(co - so)) return false;
+    return ut_szabad(j, sr, so, cr, co);
+}
+
+static bool huszar_jo(int sr, int so, int cr, int co) {
     int ds  = abs(cr - sr);
     int dob = abs(co - so);
-    // L-alak: 2+1 vagy 1+2
-    return (ds == 2 && dob == 1) || (ds == 1 && dob == 2);
+    return (ds == KETTO && dob == EGY) || (ds == EGY && dob == KETTO);
 }
 
-// ============================================================
-//                    KIRÁLYNŐ
-// ============================================================
-static int kiralyno_szabalyos(JatekAllapot *j, int sr, int so, int cr, int co) {
-    return bastya_szabalyos(j, sr, so, cr, co) ||
-           futo_szabalyos(j, sr, so, cr, co);
+static bool kiralyno_jo(const Jatek *j, int sr, int so, int cr, int co) {
+    return bastya_jo(j, sr, so, cr, co) || futo_jo(j, sr, so, cr, co);
 }
 
-// ============================================================
-//                    KIRÁLY
-// ============================================================
-static int kiraly_szabalyos(JatekAllapot *j, int sr, int so, int cr, int co) {
-    Babu b = j->tabla[sr][so];
+static bool sanc_jo(const Jatek *j, int sr, int so, int co, Szin sz) {
+    bool k_mozg = (sz == FEHER) ? j->f_kiraly_mozg : j->s_kiraly_mozg;
+    if (k_mozg || so != OSZ_E) return false;
 
-    // Egyszerű királylépés: egy mező bármely irányba
-    if (abs(cr - sr) <= 1 && abs(co - so) <= 1 &&
-        !(sr == cr && so == co)) {
-        // Az új mezőn nem lehet saját bábu
-        if (sajat_babu_e(j, cr, co, b.szin)) return 0;
-        return 1;
+    Szin tamado = masik(sz);
+    if (tamadott_e(j, sr, so, tamado)) return false;
+
+    if (co == OSZ_G) {
+        bool b_mozg = (sz == FEHER) ? j->f_bastya_h : j->s_bastya_h;
+        Babu sarok  = j->mezo[sr][OSZ_H];
+        if (b_mozg || sarok.tipus != BASTYA || sarok.szin != sz) return false;
+        if (!ures_e(j, sr, OSZ_F) || !ures_e(j, sr, OSZ_G)) return false;
+        return !tamadott_e(j, sr, OSZ_F, tamado);
     }
 
-    // Sáncolás
-    if (sr == cr && abs(co - so) == 2) {
-        // A király nem mozdult még el
-        if (b.szin == FEHER && j->feher_kiraly_mozdult) return 0;
-        if (b.szin == FEKETE && j->fekete_kiraly_mozdult) return 0;
-
-        // Rövid sáncolás (király oldal): e->g
-        if (co == 6) {
-            int bastya_oszlop = 7;
-            int bastya_mozdult = (b.szin == FEHER)
-                                 ? j->feher_bastya_h_mozdult
-                                 : j->fekete_bastya_h_mozdult;
-            if (bastya_mozdult) return 0;
-            // Ellenőrizzük, hogy üresek-e a köztes mezők
-            if (!ures_mezot_ellenoriz(j, sr, 5)) return 0;
-            if (!ures_mezot_ellenoriz(j, sr, 6)) return 0;
-            // Ellenőrizzük, hogy a bástya ott van-e
-            if (j->tabla[sr][bastya_oszlop].tipus != BASTYA) return 0;
-            if (j->tabla[sr][bastya_oszlop].szin != b.szin) return 0;
-            return 1;
+    if (co == OSZ_C) {
+        bool b_mozg = (sz == FEHER) ? j->f_bastya_a : j->s_bastya_a;
+        Babu sarok  = j->mezo[sr][OSZ_A];
+        if (b_mozg || sarok.tipus != BASTYA || sarok.szin != sz) return false;
+        if (!ures_e(j, sr, OSZ_B) || !ures_e(j, sr, OSZ_C) || !ures_e(j, sr, OSZ_D)) {
+            return false;
         }
-
-        // Hosszú sáncolás (királynő oldal): e->c
-        if (co == 2) {
-            int bastya_oszlop = 0;
-            int bastya_mozdult = (b.szin == FEHER)
-                                 ? j->feher_bastya_a_mozdult
-                                 : j->fekete_bastya_a_mozdult;
-            if (bastya_mozdult) return 0;
-            if (!ures_mezot_ellenoriz(j, sr, 1)) return 0;
-            if (!ures_mezot_ellenoriz(j, sr, 2)) return 0;
-            if (!ures_mezot_ellenoriz(j, sr, 3)) return 0;
-            if (j->tabla[sr][bastya_oszlop].tipus != BASTYA) return 0;
-            if (j->tabla[sr][bastya_oszlop].szin != b.szin) return 0;
-            return 1;
-        }
+        return !tamadott_e(j, sr, OSZ_D, tamado);
     }
 
-    return 0;
+    return false;
 }
 
-// ============================================================
-//                    SAKK ELLENŐRZÉS
-// ============================================================
-// Visszaadja, hogy az adott mezőt támadja-e az ellenfél
-// (a saját kizárás színét kivéve)
-static int mezot_tamadja(JatekAllapot *j, int cel_sor, int cel_oszlop,
-                         Szin tamado, int sajat_kizaras) {
+static bool kiraly_jo(const Jatek *j, int sr, int so, int cr, int co) {
+    Babu b = j->mezo[sr][so];
+    if (abs(cr - sr) <= EGY && abs(co - so) <= EGY && !(sr == cr && so == co)) {
+        return !sajat_e(j, cr, co, b.szin);
+    }
+    if (sr == cr && abs(co - so) == KETTO) {
+        return sanc_jo(j, sr, so, co, b.szin);
+    }
+    return false;
+}
+
+// C11 6.8.4.2 (switch) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+static bool tamadott_e(const Jatek *j, int cs, int co, Szin tamado) {
     for (int s = 0; s < MERET; s++) {
         for (int o = 0; o < MERET; o++) {
-            Babu b = j->tabla[s][o];
+            Babu b = j->mezo[s][o];
             if (b.tipus == URES || b.szin != tamado) continue;
-            if (sajat_kizaras && s == cel_sor && o == cel_oszlop) continue;
 
-            // Ideiglenesen átállítjuk a következő színt, hogy a
-            // bábu szabályos lépése ne ellenőrizze a színt
-            Szin mentett = j->kovetkezo;
-            j->kovetkezo = tamado;
-
-            int tamad = 0;
-            int ds = cel_sor - s, dob = cel_oszlop - o;
+            int ds  = cs - s;
+            int dob = co - o;
+            bool ok = false;
 
             switch (b.tipus) {
-                case GYALOG:
-                    // A gyalog csak átlósan üt
-                    if (abs(dob) == 1) {
-                        int irany = (b.szin == FEHER) ? -1 : 1;
-                        if (ds == irany) tamad = 1;
-                    }
+                case GYALOG: {
+                    int irany = (b.szin == FEHER) ? IRANY_F : IRANY_S;
+                    ok = (abs(dob) == EGY && ds == irany);
                     break;
-                case BASTYA:   tamad = bastya_szabalyos(j, s, o, cel_sor, cel_oszlop); break;
-                case HUSZAR:   tamad = huszar_szabalyos(s, o, cel_sor, cel_oszlop); break;
-                case FUTO:     tamad = futo_szabalyos(j, s, o, cel_sor, cel_oszlop); break;
-                case KIRALYNO: tamad = kiralyno_szabalyos(j, s, o, cel_sor, cel_oszlop); break;
-                case KIRALY:   tamad = (abs(ds) <= 1 && abs(dob) <= 1 && (ds || dob)); break;
-                default: break;
+                }
+                case BASTYA:   ok = bastya_jo(j, s, o, cs, co); break;
+                case HUSZAR:   ok = huszar_jo(s, o, cs, co);    break;
+                case FUTO:     ok = futo_jo(j, s, o, cs, co);   break;
+                case KIRALYNO: ok = kiralyno_jo(j, s, o, cs, co); break;
+                case KIRALY:   ok = (abs(ds) <= EGY && abs(dob) <= EGY && (ds || dob)); break;
+                default:       break;
             }
-
-            j->kovetkezo = mentett;
-            if (tamad) return 1;
+            if (ok) return true;
         }
     }
-    return 0;
+    return false;
 }
 
-// Megkeresi a királyt
-static void kiraly_helye(JatekAllapot *j, Szin szin, int *sor, int *oszlop) {
-    for (int s = 0; s < MERET; s++)
-        for (int o = 0; o < MERET; o++)
-            if (j->tabla[s][o].tipus == KIRALY && j->tabla[s][o].szin == szin) {
-                *sor = s;
-                *oszlop = o;
-                return;
+static bool kiraly_hely(const Jatek *j, Szin sz, int *ks, int *ko) {
+    for (int s = 0; s < MERET; s++) {
+        for (int o = 0; o < MERET; o++) {
+            if (j->mezo[s][o].tipus == KIRALY && j->mezo[s][o].szin == sz) {
+                *ks = s;
+                *ko = o;
+                return true;
             }
-    *sor = -1;
-    *oszlop = -1;
-}
-
-int sakkban_van_e(JatekAllapot *j, Szin szin) {
-    int ks, ko;
-    kiraly_helye(j, szin, &ks, &ko);
-    if (ks < 0) return 0;
-    return mezot_tamadja(j, ks, ko, ellenfel(szin), 0);
-}
-
-// ============================================================
-//                    ÁLTALÁNOS LÉPÉS-ELLENŐRZÉS
-// ============================================================
-int babu_szabalyos_lepes(JatekAllapot *j, int sr, int so, int cr, int co) {
-    if (!ervenyes(sr, so) || !ervenyes(cr, co)) return 0;
-    Babu b = j->tabla[sr][so];
-    if (b.tipus == URES) return 0;
-    if (b.szin != j->kovetkezo) return 0;
-    if (sr == cr && so == co) return 0;
-
-    // Van saját bábu a célmezőn?
-    if (sajat_babu_e(j, cr, co, b.szin)) return 0;
-
-    // Bábu-specifikus szabály
-    int szabalyos = 0;
-    switch (b.tipus) {
-        case GYALOG:   szabalyos = gyalog_szabalyos(j, sr, so, cr, co); break;
-        case BASTYA:   szabalyos = bastya_szabalyos(j, sr, so, cr, co); break;
-        case HUSZAR:   szabalyos = huszar_szabalyos(sr, so, cr, co); break;
-        case FUTO:     szabalyos = futo_szabalyos(j, sr, so, cr, co); break;
-        case KIRALYNO: szabalyos = kiralyno_szabalyos(j, sr, so, cr, co); break;
-        case KIRALY:   szabalyos = kiraly_szabalyos(j, sr, so, cr, co); break;
-        default: break;
+        }
     }
-    if (!szabalyos) return 0;
-
-    // A király nem maradhat sakkban
-    // Szimuláljuk a lépést
-    Babu le = j->tabla[cr][co];
-    Babu mozgo = j->tabla[sr][so];
-    j->tabla[cr][co] = mozgo;
-    j->tabla[sr][so] = (Babu){URES, NINCS_SZIN};
-
-    int sajat_sakk = sakkban_van_e(j, b.szin);
-
-    // Visszaállítás
-    j->tabla[sr][so] = mozgo;
-    j->tabla[cr][co] = le;
-
-    if (sajat_sakk) return 0;
-    return 1;
+    return false;
 }
 
-// ============================================================
-//                    LÉPÉS VÉGREHAJTÁSA
-// ============================================================
-int lepes_vegrehajtas(JatekAllapot *j, int sr, int so, int cr, int co) {
-    if (!babu_szabalyos_lepes(j, sr, so, cr, co)) return 0;
+bool sakkban_e(const Jatek *j, Szin szin) {
+    int ks = 0, ko = 0;
+    if (!kiraly_hely(j, szin, &ks, &ko)) return false;
+    return tamadott_e(j, ks, ko, masik(szin));
+}
 
-    Babu b = j->tabla[sr][so];
+void lepes_gyors(Jatek *j, int sr, int so, int cr, int co) {
+    Babu b = j->mezo[sr][so];
 
-    // En passant: ha a gyalog átlósan üres mezőre lép, akkor az
-    // "en passant" szabály szerint üt
-    int en_passant = 0;
-    if (b.tipus == GYALOG && abs(co - so) == 1 &&
-        j->tabla[cr][co].tipus == URES) {
-        // Az en passant mező mögött lévő gyalogot levesszük
-        j->tabla[sr][co] = (Babu){URES, NINCS_SZIN};
-        en_passant = 1;
+    if (b.tipus == GYALOG && abs(co - so) == EGY && ures_e(j, cr, co)) {
+        j->mezo[sr][co] = URES_B;
     }
 
-    // Sáncolás: a király két mezőt lép
-    int sancolas = 0;
-    if (b.tipus == KIRALY && abs(co - so) == 2) {
-        sancolas = 1;
-        if (co == 6) {
-            // Rövid sáncolás: bástya a sarokból az f oszlopba
-            j->tabla[sr][5] = j->tabla[sr][7];
-            j->tabla[sr][7] = (Babu){URES, NINCS_SZIN};
-        } else if (co == 2) {
-            // Hosszú sáncolás: bástya a sarokból a d oszlopba
-            j->tabla[sr][3] = j->tabla[sr][0];
-            j->tabla[sr][0] = (Babu){URES, NINCS_SZIN};
+    if (b.tipus == KIRALY && abs(co - so) == KETTO) {
+        if (co == OSZ_G) {
+            j->mezo[sr][OSZ_F] = j->mezo[sr][OSZ_H];
+            j->mezo[sr][OSZ_H] = URES_B;
+        } else if (co == OSZ_C) {
+            j->mezo[sr][OSZ_D] = j->mezo[sr][OSZ_A];
+            j->mezo[sr][OSZ_A] = URES_B;
         }
     }
 
-    // Gyalogátváltozás: mindig királynő
-    if (b.tipus == GYALOG && (cr == 0 || cr == 7)) {
+    if (b.tipus == GYALOG && (cr == SOR_S_TISZT || cr == SOR_F_TISZT)) {
         b.tipus = KIRALYNO;
     }
 
-    // Király/bástya mozdult-e
     if (b.tipus == KIRALY) {
-        if (b.szin == FEHER) j->feher_kiraly_mozdult = 1;
-        else                 j->fekete_kiraly_mozdult = 1;
+        if (b.szin == FEHER) j->f_kiraly_mozg = true;
+        else                 j->s_kiraly_mozg = true;
     }
     if (b.tipus == BASTYA) {
-        if (b.szin == FEHER && so == 0) j->feher_bastya_a_mozdult = 1;
-        if (b.szin == FEHER && so == 7) j->feher_bastya_h_mozdult = 1;
-        if (b.szin == FEKETE && so == 0) j->fekete_bastya_a_mozdult = 1;
-        if (b.szin == FEKETE && so == 7) j->fekete_bastya_h_mozdult = 1;
+        if (b.szin == FEHER && so == OSZ_A)  j->f_bastya_a = true;
+        if (b.szin == FEHER && so == OSZ_H)  j->f_bastya_h = true;
+        if (b.szin == FEKETE && so == OSZ_A) j->s_bastya_a = true;
+        if (b.szin == FEKETE && so == OSZ_H) j->s_bastya_h = true;
     }
 
-    // Lépés végrehajtása
-    j->tabla[cr][co] = b;
-    j->tabla[sr][so] = (Babu){URES, NINCS_SZIN};
+    j->mezo[cr][co] = b;
+    j->mezo[sr][so] = URES_B;
 
-    // En passant lehetőség beállítása a következő lépésre
-    j->en_passant_sor    = -1;
-    j->en_passant_oszlop = -1;
-    if (b.tipus == GYALOG && abs(cr - sr) == 2) {
-        // Dupla gyaloglépés: az "átugrott" mezőre en passant lehet
-        j->en_passant_sor    = (sr + cr) / 2;
-        j->en_passant_oszlop = so;
+    j->ep_sor = NINCS;
+    j->ep_osz = NINCS;
+    if (b.tipus == GYALOG && abs(cr - sr) == KETTO) {
+        int irany = (b.szin == FEHER) ? IRANY_F : IRANY_S;
+        j->ep_sor = sr + irany;
+        j->ep_osz = so;
     }
 
-    // Lépés szöveges formában
-    const char *oszlop_nev = "abcdefgh";
-    char szin_jel = (b.szin == FEHER) ? 'F' : 'S';
-    char tipus_jel = '?';
+    j->kovetkezo = masik(j->kovetkezo);
+}
+
+bool lepes_jo(const Jatek *j, int sr, int so, int cr, int co) {
+    if (!benne(sr, so) || !benne(cr, co)) return false;
+    if (sr == cr && so == co) return false;
+
+    Babu b = j->mezo[sr][so];
+    if (b.tipus == URES || b.szin != j->kovetkezo) return false;
+    if (sajat_e(j, cr, co, b.szin)) return false;
+
+    bool ok = false;
     switch (b.tipus) {
-        case GYALOG:   tipus_jel = ' '; break;
-        case BASTYA:   tipus_jel = 'B'; break;
-        case HUSZAR:   tipus_jel = 'H'; break;
-        case FUTO:     tipus_jel = 'F'; break;
-        case KIRALYNO: tipus_jel = 'Q'; break;
-        case KIRALY:   tipus_jel = 'K'; break;
-        default: break;
+        case GYALOG:   ok = gyalog_jo(j, sr, so, cr, co);   break;
+        case BASTYA:   ok = bastya_jo(j, sr, so, cr, co);   break;
+        case HUSZAR:   ok = huszar_jo(sr, so, cr, co);      break;
+        case FUTO:     ok = futo_jo(j, sr, so, cr, co);     break;
+        case KIRALYNO: ok = kiralyno_jo(j, sr, so, cr, co); break;
+        case KIRALY:   ok = kiraly_jo(j, sr, so, cr, co);   break;
+        default:       break;
     }
-    char specialis = ' ';
-    if (en_passant) specialis = 'e';
-    if (sancolas)   specialis = (co == 6) ? 'r' : 'l';
+    if (!ok) return false;
 
-    snprintf(j->utolso_lepes, sizeof(j->utolso_lepes),
-             "%c%c%c%c-%c%c%c",
-             szin_jel, tipus_jel, oszlop_nev[so], '8' - sr,
-             oszlop_nev[co], '8' - cr, specialis);
-
-    // Következő játékos
-    j->kovetkezo = ellenfel(j->kovetkezo);
-
-    // Játék vége ellenőrzés
-    if (!van_legalis_lepes(j, j->kovetkezo)) {
-        if (sakkban_van_e(j, j->kovetkezo)) {
-            j->jatek_vege = 1;  // Matt
-        } else {
-            j->jatek_vege = 2;  // Patt
-        }
-    }
-
-    j->van_kivalasztva     = 0;
-    j->kivalasztott_sor    = -1;
-    j->kivalasztott_oszlop = -1;
-    return 1;
+    Jatek proba = *j;
+    lepes_gyors(&proba, sr, so, cr, co);
+    return !sakkban_e(&proba, b.szin);
 }
 
-// ============================================================
-//                    LEPESEK LISTAZASA
-// ============================================================
-void lepesek_listazasa(JatekAllapot *j, int sor, int oszlop, int tomb[MERET][MERET]) {
-    for (int s = 0; s < MERET; s++)
-        for (int o = 0; o < MERET; o++)
-            tomb[s][o] = 0;
-
-    if (!ervenyes(sor, oszlop)) return;
-    if (j->tabla[sor][oszlop].szin != j->kovetkezo) return;
-
-    for (int s = 0; s < MERET; s++)
-        for (int o = 0; o < MERET; o++)
-            if (babu_szabalyos_lepes(j, sor, oszlop, s, o))
-                tomb[s][o] = 1;
+static char babu_betu(BabuTipus t) {
+    switch (t) {
+        case GYALOG:   return ' ';
+        case BASTYA:   return 'B';
+        case HUSZAR:   return 'H';
+        case FUTO:     return 'F';
+        case KIRALYNO: return 'Q';
+        case KIRALY:   return 'K';
+        default:       return '?';
+    }
 }
 
-int van_legalis_lepes(JatekAllapot *j, Szin szin) {
+// C11 7.21.6.5 (snprintf) - https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+bool lepes_lep(Jatek *j, int sr, int so, int cr, int co) {
+    if (!lepes_jo(j, sr, so, cr, co)) return false;
+
+    Babu b = j->mezo[sr][so];
+    bool ep   = (b.tipus == GYALOG && abs(co - so) == EGY && ures_e(j, cr, co));
+    bool sanc = (b.tipus == KIRALY && abs(co - so) == KETTO);
+
+    lepes_gyors(j, sr, so, cr, co);
+
+    static const char OSZLOPOK[] = "abcdefgh";
+    char sz_jel = (b.szin == FEHER) ? 'F' : 'S';
+    char extra  = ' ';
+    if (ep) extra = 'e';
+    else if (sanc) extra = (co == OSZ_G) ? 'r' : 'l';
+
+    snprintf(j->utolso, sizeof(j->utolso), "%c%c%c%c-%c%c%c",
+             sz_jel, babu_betu(b.tipus),
+             OSZLOPOK[so], (char)('8' - sr),
+             OSZLOPOK[co], (char)('8' - cr),
+             extra);
+
+    if (!van_lepes(j, j->kovetkezo)) {
+        j->allapot = sakkban_e(j, j->kovetkezo) ? ALL_MATT : ALL_PATT;
+    }
+
+    j->van_kiv = false;
+    j->kiv_sor = NINCS;
+    j->kiv_osz = NINCS;
+    return true;
+}
+
+void lepesek_keres(const Jatek *j, int sor, int osz, bool cel[MERET][MERET]) {
+    memset(cel, 0, sizeof(bool) * MERET * MERET);
+
+    if (!benne(sor, osz)) return;
+    if (j->mezo[sor][osz].szin != j->kovetkezo) return;
+
     for (int s = 0; s < MERET; s++) {
         for (int o = 0; o < MERET; o++) {
-            Babu b = j->tabla[s][o];
-            if (b.tipus == URES || b.szin != szin) continue;
-            for (int cs = 0; cs < MERET; cs++)
-                for (int co = 0; co < MERET; co++)
-                    if (babu_szabalyos_lepes(j, s, o, cs, co))
-                        return 1;
+            if (lepes_jo(j, sor, osz, s, o)) {
+                cel[s][o] = true;
+            }
         }
     }
-    return 0;
+}
+
+bool van_lepes(const Jatek *j, Szin szin) {
+    Jatek p = *j;
+    p.kovetkezo = szin;
+
+    for (int s = 0; s < MERET; s++) {
+        for (int o = 0; o < MERET; o++) {
+            Babu b = p.mezo[s][o];
+            if (b.tipus == URES || b.szin != szin) continue;
+
+            for (int cs = 0; cs < MERET; cs++) {
+                for (int co = 0; co < MERET; co++) {
+                    if (lepes_jo(&p, s, o, cs, co)) return true;
+                }
+            }
+        }
+    }
+    return false;
 }

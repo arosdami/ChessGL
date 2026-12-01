@@ -24,3 +24,7 @@ Desktop.ini
 
 # Batch scriptek (nem kellenek a repoba)
 *.bat
+
+# VS Code workspace es lokal tananyag/hint mappa
+*.code-workspace
+docs/
